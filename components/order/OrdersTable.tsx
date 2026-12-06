@@ -14,7 +14,13 @@ import OrdersActionsMenu from './OrdersActionsMenu';
 import OrderViewSelector from '../store/OrderViewSelector';
 
 import { calculateTotalItems, formatToMoney } from '../../utils';
-import { orderBenefitTag, stripeRefundDue } from '../../utils/memberBenefit';
+import {
+  cardCharged,
+  orderBenefitTag,
+  stripeRefundDue,
+} from '../../utils/memberBenefit';
+import { unsentRefundEmails } from '../../utils/refundEmail';
+import { refundedStillQueued } from '../../utils/refund';
 import useThrottle from '../../hooks/useThrottle';
 
 import {
@@ -28,10 +34,16 @@ import {
   isOrderOutstanding,
   OrderView,
   OrderViewOption,
+  refundToFinish,
 } from '../../utils/store';
 import UnfulfilledToFulfulledButton from './UnfulfilledToFulfilledButton';
 
-type OrderViewOptions = OrderStatus | 'All' | 'Personalized';
+type OrderViewOptions =
+  | OrderStatus
+  | 'All'
+  | 'Personalized'
+  | 'Refunded'
+  | 'RefundToFinish';
 
 type SortOption = 'newest' | 'oldest' | 'group' | 'shipping';
 
@@ -49,6 +61,9 @@ const orderFilterItems: OrderFilterItem[] = [
   { id: 6, option: 'Shipped' },
   { id: 7, option: 'Canceled' },
   { id: 8, option: 'Personalized' },
+  { id: 9, option: 'Refunded' },
+  // Only there while something is left to do on a refund.
+  { id: 10, option: 'RefundToFinish' },
 ];
 
 const STATS_BREAKDOWN: Array<{
@@ -136,19 +151,32 @@ type Props = {
   setShippingFilter: React.Dispatch<React.SetStateAction<string>>;
 };
 
-// A settled refund, once nothing is left to do in Stripe. Canceled orders
-// already say so in their status.
-function refundTag(order: Order) {
-  if (order.orderStatus === 'Canceled' || stripeRefundDue(order) > 0) {
-    return null;
-  }
+// An order with a refund recorded on it, full or partial: money back to the
+// card or credit back to the member, whether or not the card part has been
+// made in Stripe yet. An order canceled outright is left out, since it has
+// its own tab; one that ended up canceled because everything on it was
+// refunded and returned still belongs here.
+function hasRefund(order: Order) {
   const refund = order.refund;
   if (
-    !refund ||
-    ((refund.card ?? 0) === 0 && (refund.creditRestored ?? 0) === 0)
-  )
-    return null;
-  return refund.status === 'Full' ? 'Refunded' : 'Partly refunded';
+    order.orderStatus === 'Canceled' &&
+    (refund?.returnedItems ?? []).length === 0
+  ) {
+    return false;
+  }
+  return (
+    !!refund && ((refund.card ?? 0) > 0 || (refund.creditRestored ?? 0) > 0)
+  );
+}
+
+// A settled refund, once nothing is left to do in Stripe. Canceled orders
+// already say so in their status. The total beside it stays what the order
+// was charged, so a part refund says how much of that went back.
+function refundTag(order: Order) {
+  if (!hasRefund(order) || stripeRefundDue(order) > 0) return null;
+  if (order.refund?.status === 'Full') return 'Refunded';
+  const card = order.refund?.card ?? 0;
+  return card > 0 ? `${formatToMoney(card, true)} refunded` : 'Partly refunded';
 }
 
 export default function OrdersTable({
@@ -280,12 +308,23 @@ export default function OrdersTable({
     [hasActiveNarrowing, dimensionedOrders, store, viewOrderStatusTotals]
   );
 
+  // The status totals, plus the one tab that is not a status. Counted over
+  // the same orders the tabs filter, so it follows search and the dropdowns.
+  const tabTotals = React.useMemo(
+    () => ({
+      ...scopedStatusTotals,
+      Refunded: dimensionedOrders.filter(hasRefund).length,
+      RefundToFinish: dimensionedOrders.filter(refundToFinish).length,
+    }),
+    [scopedStatusTotals, dimensionedOrders]
+  );
+
   const visibleFilterItems = React.useMemo(
     () =>
       orderFilterItems.filter(
-        item => item.option === 'All' || scopedStatusTotals[item.option] > 0
+        item => item.option === 'All' || tabTotals[item.option] > 0
       ),
-    [scopedStatusTotals]
+    [tabTotals]
   );
 
   React.useEffect(() => {
@@ -310,6 +349,12 @@ export default function OrdersTable({
         return dimensionedOrders.filter(o =>
           o.items.some(item => item.personalizationAddons.length > 0)
         );
+      }
+      if (orderViewOption === 'Refunded') {
+        return dimensionedOrders.filter(hasRefund);
+      }
+      if (orderViewOption === 'RefundToFinish') {
+        return dimensionedOrders.filter(refundToFinish);
       }
       return dimensionedOrders.filter(o => {
         if (
@@ -676,15 +721,23 @@ export default function OrdersTable({
                 <button
                   key={item.id}
                   type="button"
-                  className={orderViewOption === item.option ? 'active' : ''}
+                  className={classNames(
+                    orderViewOption === item.option && 'active',
+                    item.option === 'RefundToFinish' && 'todo'
+                  )}
+                  title={
+                    item.option === 'RefundToFinish'
+                      ? 'A card still to refund in Stripe, a refund email that did not go out, or a refunded item still queued to be made'
+                      : undefined
+                  }
                   onClick={() => setOrderViewOption(item.option)}
                 >
                   {item.option === 'PartiallyShipped'
                     ? 'Partially Shipped'
+                    : item.option === 'RefundToFinish'
+                    ? 'Refunds to finish'
                     : item.option}{' '}
-                  <span className="status-total">
-                    {scopedStatusTotals[item.option]}
-                  </span>
+                  <span className="status-total">{tabTotals[item.option]}</span>
                 </button>
               ))}
             </div>
@@ -752,7 +805,7 @@ export default function OrdersTable({
                                 </div>
                                 <div className="order-id">#{o.orderId}</div>
                                 <div className="order-total">
-                                  {formatToMoney(o.summary.total, true)}
+                                  {formatToMoney(cardCharged(o), true)}
                                   {orderBenefitTag(o) && (
                                     <span className="benefit-tag">
                                       {orderBenefitTag(o)}
@@ -764,6 +817,22 @@ export default function OrdersTable({
                                       title="Recorded as owed back to the card; not yet marked refunded in Stripe"
                                     >
                                       Stripe refund due
+                                    </span>
+                                  )}
+                                  {refundedStillQueued(o).length > 0 && (
+                                    <span
+                                      className="benefit-tag refund-due"
+                                      title="Paid back in full, but still on the order to be made and shipped. Open the order to cancel it."
+                                    >
+                                      Refunded item still queued
+                                    </span>
+                                  )}
+                                  {unsentRefundEmails(o).length > 0 && (
+                                    <span
+                                      className="benefit-tag email-unsent"
+                                      title="The customer's refund email did not go out. Open the order to send it again."
+                                    >
+                                      Refund email not sent
                                     </span>
                                   )}
                                   {refundTag(o) && (
@@ -1124,6 +1193,12 @@ const OrdersTableStyles = styled.div`
         color: #1f2937;
       }
 
+      /* Amber, like every other thing still to do by hand. */
+      &.todo .status-total {
+        color: #92400e;
+        background-color: #fde9a8;
+      }
+
       &.active {
         background-color: #fff;
         border-color: #c6cbd2;
@@ -1266,6 +1341,12 @@ const OrdersTableStyles = styled.div`
     color: #3f3f46;
     background-color: #f4f4f5;
     border-color: #d4d4d8;
+  }
+
+  .benefit-tag.email-unsent {
+    color: #991b1b;
+    background-color: #fef2f2;
+    border-color: #fecaca;
   }
 
   .benefit-tag.refund-due {

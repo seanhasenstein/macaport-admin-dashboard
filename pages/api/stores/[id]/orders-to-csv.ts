@@ -18,6 +18,9 @@ import { filterOrdersByView, OrderView } from '../../../../utils/store';
 import {
   DEFAULT_INVOICE_GRACE_DAYS,
   formatBenefitAmount,
+  cardRefunded,
+  cardCharged,
+  stripeRefundDue,
   orderAdjustments,
   orderBenefitAmount,
   orderInvoiceState,
@@ -71,13 +74,31 @@ const handler = nc<Request, NextApiResponse>()
       { id: 'uniqueItems', title: 'UNIQUE ITEMS' },
       { id: 'totalItems', title: 'TOTAL ITEMS' },
       { id: 'orderStatus', title: 'ORDER STATUS' },
+      // The money columns read left to right as a sum: what was charged,
+      // then what went back to the card and what Stripe kept, then what is
+      // left. A credit pays toward the whole order, tax and shipping
+      // included, so it sits after them.
       { id: 'summary.subtotal', title: 'SUBTOTAL' },
-      { id: 'summary.adjustments', title: 'DISCOUNTS & CREDITS' },
-      { id: 'summary.shipping', title: 'SHIPPING' },
       { id: 'summary.salesTax', title: 'SALES TAX' },
+      { id: 'summary.shipping', title: 'SHIPPING' },
+      { id: 'summary.adjustments', title: 'DISCOUNTS & CREDITS' },
       { id: 'summary.total', title: 'TOTAL' },
+      { id: 'refund.card', title: 'REFUNDED TO CARD' },
       { id: 'summary.stripeFee', title: 'STRIPE FEE' },
       { id: 'summary.netTotal', title: 'NET TOTAL' },
+      // The rest of what is known about the order's refunds. An order is
+      // one row however many refunds it has had: the amounts are the sum.
+      { id: 'refund.creditRestored', title: 'CREDIT RESTORED' },
+      // SALES TAX less this is the tax the order still carries. Only a
+      // refund of items is split into tax and the rest; what was refunded
+      // without that split is in the column after, so it is not mistaken
+      // for a refund with no tax in it.
+      { id: 'refund.salesTax', title: 'SALES TAX REFUNDED' },
+      { id: 'refund.noTaxSplit', title: 'REFUNDED WITHOUT TAX SPLIT' },
+      { id: 'refund.count', title: 'REFUNDS' },
+      { id: 'refund.dates', title: 'REFUND DATES' },
+      { id: 'refund.reasons', title: 'REFUND REASONS' },
+      { id: 'refund.stripeDue', title: 'STRIPE REFUND DUE' },
       { id: 'shippingMethod', title: 'SHIPPING METHOD' },
       { id: 'shippingAddress.street', title: 'STREET' },
       { id: 'shippingAddress.street2', title: 'STREET 2' },
@@ -85,12 +106,10 @@ const handler = nc<Request, NextApiResponse>()
       { id: 'shippingAddress.state', title: 'STATE' },
       { id: 'shippingAddress.zipcode', title: 'ZIPCODE' },
       { id: 'stripeId', title: 'STRIPE ID' },
-      { id: 'refund.card', title: 'REFUNDED TO CARD' },
       { id: 'benefit.name', title: 'MEMBER BENEFIT' },
       { id: 'benefit.email', title: 'MEMBER EMAIL' },
       { id: 'benefit.funding', title: 'FUNDED BY' },
       { id: 'benefit.invoice', title: 'CLIENT INVOICE' },
-      { id: 'refund.creditRestored', title: 'CREDIT RESTORED' },
     ];
 
     const header = headerFields.filter(hf => {
@@ -157,6 +176,33 @@ const handler = nc<Request, NextApiResponse>()
         : '';
     };
 
+    // Summed as the rows are built, for the totals row. In cents.
+    const totals = {
+      orders: 0,
+      totalItems: 0,
+      subtotal: 0,
+      adjustments: 0,
+      shipping: 0,
+      salesTax: 0,
+      total: 0,
+      refundedToCard: 0,
+      stripeFee: 0,
+      netTotal: 0,
+      creditRestored: 0,
+      salesTaxRefunded: 0,
+      noTaxSplit: 0,
+      refunds: 0,
+      stripeDue: 0,
+    };
+    // Every different product, color and size ordered.
+    const skus = new Set<string>();
+    const signed = (cents: number) =>
+      `${cents < 0 ? '-' : ''}${formatToMoney(Math.abs(cents), true)}`;
+    const chicagoDate = (iso: string) =>
+      format(utcToZonedTime(new Date(iso), 'America/Chicago'), 'P', {
+        timeZone: 'America/Chicago',
+      });
+
     let records: any[];
     if (!queriedStore.orders || queriedStore.orders.length === 0) {
       records = [];
@@ -174,8 +220,85 @@ const handler = nc<Request, NextApiResponse>()
         const stripeFee =
           typeof order.summary.stripeFee === 'number'
             ? order.summary.stripeFee
-            : calculateStripeFee(order.summary.total);
+            : calculateStripeFee(cardCharged(order));
         const benefitAmount = orderBenefitAmount(order);
+        const refundedToCard = cardRefunded(order);
+        // The order's total, except on an order the old cancel zeroed:
+        // there the charge survives only as the refund, and TOTAL shows it
+        // so the row still reads TOTAL less REFUNDED less FEE.
+        const charged = cardCharged(order);
+        const netTotal = charged - refundedToCard - stripeFee;
+        // Each refund that moved money left a record. One made before
+        // they were kept is counted once, dated by its last change.
+        const refundRecords = order.refund?.emails ?? [];
+        const refundRecorded =
+          refundedToCard > 0 || (order.refund?.creditRestored ?? 0) > 0;
+        const refundCount = refundRecorded
+          ? Math.max(1, refundRecords.length)
+          : 0;
+        const refundDates =
+          refundRecords.length > 0
+            ? refundRecords.map(e => chicagoDate(e.recordedAt ?? e.at))
+            : refundRecorded && order.refund?.updatedAt
+            ? [chicagoDate(order.refund.updatedAt)]
+            : [];
+        const refundReasons = (order.refund?.notes ?? [])
+          .map(n => [n.reason, n.text].filter(Boolean).join(': '))
+          .filter(Boolean);
+        const stripeDue = stripeRefundDue(order);
+        // Restored free items are counted in garments, not cents.
+        const creditRestoredCents =
+          order.benefit && order.benefit.type !== 'freeItem'
+            ? order.refund?.creditRestored ?? 0
+            : 0;
+
+        // The tax in each refund that was worked out line by line. A
+        // refund by amount, one on an order today's pricing does not
+        // reproduce, and any made before the lines were kept have no tax
+        // figure: their money is reported as not split instead.
+        const salesTaxRefunded = refundRecords.reduce(
+          (sum, e) => sum + (e.breakdown?.salesTax ?? 0),
+          0
+        );
+        // A restored credit counts in cents; a restored free item does not.
+        const creditCents = (e: {
+          benefitType: string | null;
+          creditRestored: number;
+        }) => (e.benefitType === 'credit' ? e.creditRestored : 0);
+        const noTaxSplit =
+          refundRecords.reduce(
+            (sum, e) => (e.breakdown ? sum : sum + e.card + creditCents(e)),
+            0
+          ) +
+          // Money with no record at all: refunded before records were
+          // kept, or by the old cancel.
+          Math.max(
+            0,
+            refundedToCard - refundRecords.reduce((sum, e) => sum + e.card, 0)
+          ) +
+          Math.max(
+            0,
+            (order.benefit?.type === 'credit'
+              ? order.refund?.creditRestored ?? 0
+              : 0) - refundRecords.reduce((sum, e) => sum + creditCents(e), 0)
+          );
+
+        totals.orders += 1;
+        totals.totalItems += calculateTotalItems(order.items);
+        totals.subtotal += order.summary.subtotal;
+        totals.adjustments += benefitAmount;
+        totals.shipping += order.summary.shipping;
+        totals.salesTax += order.summary.salesTax;
+        totals.total += charged;
+        totals.refundedToCard += refundedToCard;
+        totals.stripeFee += stripeFee;
+        totals.netTotal += netTotal;
+        totals.creditRestored += creditRestoredCents;
+        totals.salesTaxRefunded += salesTaxRefunded;
+        totals.noTaxSplit += noTaxSplit;
+        totals.refunds += refundCount;
+        totals.stripeDue += stripeDue;
+        order.items.forEach(item => skus.add(item.sku?.id ?? item.id));
 
         return {
           orderId: order.orderId,
@@ -194,12 +317,12 @@ const handler = nc<Request, NextApiResponse>()
             : '',
           ['summary.shipping']: formatToMoney(order.summary.shipping, true),
           ['summary.salesTax']: formatToMoney(order.summary.salesTax, true),
-          ['summary.total']: formatToMoney(order.summary.total, true),
+          ['summary.total']: formatToMoney(charged, true),
           ['summary.stripeFee']: formatToMoney(stripeFee, true),
-          ['summary.netTotal']: formatToMoney(
-            order.summary.total - stripeFee,
-            true
-          ),
+          // What the order brought in: refunds to the card come off, and
+          // Stripe keeps its fee on a refunded payment, so this can be
+          // negative.
+          ['summary.netTotal']: signed(netTotal),
           shippingMethod: order.shippingMethod,
           ['shippingAddress.street']: order.shippingAddress.street,
           ['shippingAddress.street2']: order.shippingAddress.street2,
@@ -210,12 +333,18 @@ const handler = nc<Request, NextApiResponse>()
           // Orders canceled before card refunds were tracked recorded only
           // `amount`, which is what went back to the card.
           ['refund.card']:
-            (order.refund?.card ?? order.refund?.amount ?? 0) > 0
-              ? formatToMoney(
-                  order.refund?.card ?? order.refund?.amount ?? 0,
-                  true
-                )
-              : '',
+            refundedToCard > 0 ? formatToMoney(refundedToCard, true) : '',
+          ['refund.salesTax']:
+            salesTaxRefunded !== 0 ? signed(salesTaxRefunded) : '',
+          ['refund.noTaxSplit']:
+            noTaxSplit > 0 ? formatToMoney(noTaxSplit, true) : '',
+          ['refund.count']: refundCount > 0 ? `${refundCount}` : '',
+          ['refund.dates']: refundDates.join('; '),
+          ['refund.reasons']: refundReasons.join('; '),
+          // Recorded as owed to the card but not yet marked refunded in
+          // Stripe.
+          ['refund.stripeDue']:
+            stripeDue > 0 ? formatToMoney(stripeDue, true) : '',
           ['benefit.name']:
             orderAdjustments(order).find(a => a.kind !== 'waived')?.label ?? '',
           ['benefit.email']: order.benefit?.email ?? legacyEmail(order),
@@ -331,7 +460,8 @@ const handler = nc<Request, NextApiResponse>()
       const blankRow = header.map(h => ({ [h.id]: '' }));
 
       const updatedRecords = records.reduce((acc, currentRecord, i) => {
-        const noteRowData = notesRows[i][header[1].id];
+        // No note rows were built when the note field is unticked.
+        const noteRowData = notesRows[i]?.[header[1].id];
 
         return [
           ...acc,
@@ -345,6 +475,48 @@ const handler = nc<Request, NextApiResponse>()
       }, []);
 
       records = updatedRecords.filter((r: unknown) => !!r);
+    }
+
+    // One last row summing the money columns, under a blank one so it is
+    // not mistaken for an order. It sums the rows as they are shown, so
+    // canceled orders count toward TOTAL and come back off in REFUNDED TO
+    // CARD. UNIQUE ITEMS is the number of different products, colors and
+    // sizes across every order, not the sum of that column.
+    if (
+      records.length > 0 &&
+      req.body.fields.some((f: Field) => f.field === 'totalsRow' && f.checked)
+    ) {
+      const summed: Record<string, string> = {
+        uniqueItems: `${skus.size}`,
+        totalItems: `${totals.totalItems}`,
+        ['summary.subtotal']: formatToMoney(totals.subtotal, true),
+        ['summary.adjustments']: totals.adjustments
+          ? `-${formatToMoney(totals.adjustments, true)}`
+          : '',
+        ['summary.shipping']: formatToMoney(totals.shipping, true),
+        ['summary.salesTax']: formatToMoney(totals.salesTax, true),
+        ['summary.total']: formatToMoney(totals.total, true),
+        ['refund.card']: formatToMoney(totals.refundedToCard, true),
+        ['summary.stripeFee']: formatToMoney(totals.stripeFee, true),
+        ['summary.netTotal']: signed(totals.netTotal),
+        ['refund.creditRestored']: totals.creditRestored
+          ? formatToMoney(totals.creditRestored, true)
+          : '',
+        ['refund.salesTax']: signed(totals.salesTaxRefunded),
+        ['refund.noTaxSplit']: formatToMoney(totals.noTaxSplit, true),
+        ['refund.count']: `${totals.refunds}`,
+        ['refund.stripeDue']: formatToMoney(totals.stripeDue, true),
+      };
+      // The label goes in the first columns that are not themselves summed.
+      const free = header.filter(h => !(h.id in summed));
+      const totalsRow: Record<string, string> = { ...summed };
+      if (free[0]) totalsRow[free[0].id] = 'TOTALS';
+      if (free[1]) {
+        totalsRow[free[1].id] = `${totals.orders} order${
+          totals.orders === 1 ? '' : 's'
+        }`;
+      }
+      records = [...records, {}, totalsRow];
     }
 
     const encodedCSVData = encodeURIComponent(

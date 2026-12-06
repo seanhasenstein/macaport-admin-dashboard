@@ -35,6 +35,9 @@ export default function CSVDownloadModal({
   useOutsideClick(showModal, setShowModal, containerRef);
   useEscapeKeydownClose(showModal, setShowModal);
   const [allFields, setAllFields] = React.useState(true);
+  const hasBenefit =
+    Boolean(store.benefitId) ||
+    (store.orders ?? []).some(o => orderAdjustments(o).length > 0);
   const [fields, setFields] = React.useState(() => [
     { id: 1, field: 'orderId', checked: true },
     { id: 2, field: 'date', checked: true },
@@ -50,13 +53,25 @@ export default function CSVDownloadModal({
     { id: 10, field: 'uniqueItems', checked: true },
     { id: 11, field: 'totalItems', checked: true },
     { id: 12, field: 'orderStatus', checked: true },
+    // In the order the columns come out: the money as a sum, then the
+    // rest of what is known about the order's refunds.
     { id: 13, field: 'summary.subtotal', checked: true },
-    { id: 26, field: 'summary.adjustments', checked: true },
-    { id: 14, field: 'summary.shipping', checked: true },
     { id: 15, field: 'summary.salesTax', checked: true },
+    { id: 14, field: 'summary.shipping', checked: true },
+    { id: 26, field: 'summary.adjustments', checked: true },
     { id: 16, field: 'summary.total', checked: true },
+    { id: 33, field: 'refund.card', checked: true },
     { id: 17, field: 'summary.stripeFee', checked: true },
     { id: 18, field: 'summary.netTotal', checked: true },
+    ...(hasBenefit
+      ? [{ id: 31, field: 'refund.creditRestored', checked: true }]
+      : []),
+    { id: 39, field: 'refund.salesTax', checked: true },
+    { id: 40, field: 'refund.noTaxSplit', checked: true },
+    { id: 34, field: 'refund.count', checked: true },
+    { id: 35, field: 'refund.dates', checked: true },
+    { id: 36, field: 'refund.reasons', checked: true },
+    { id: 37, field: 'refund.stripeDue', checked: true },
     { id: 19, field: 'shippingMethod', checked: true },
     ...(store.hasPrimaryShippingLocation || store.allowDirectShipping
       ? [
@@ -68,17 +83,16 @@ export default function CSVDownloadModal({
         ]
       : []),
     { id: 25, field: 'stripeId', checked: true },
-    { id: 33, field: 'refund.card', checked: true },
-    ...(store.benefitId ||
-    (store.orders ?? []).some(o => orderAdjustments(o).length > 0)
+    ...(hasBenefit
       ? [
           { id: 27, field: 'benefit.name', checked: true },
           { id: 28, field: 'benefit.email', checked: true },
           { id: 29, field: 'benefit.funding', checked: true },
           { id: 30, field: 'benefit.invoice', checked: true },
-          { id: 31, field: 'refund.creditRestored', checked: true },
         ]
       : []),
+    // A last row that sums the money columns across every order.
+    { id: 38, field: 'totalsRow', checked: true },
   ]);
   const [enableCsvQuery, csvQuery] = useCsvDownload(
     getQueryParameter(router.query.id),
