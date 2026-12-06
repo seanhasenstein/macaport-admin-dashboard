@@ -42,60 +42,6 @@ export async function updateOrderStatus(
   return result.value;
 }
 
-export async function cancelOrder(
-  db: Db,
-  storeId: string,
-  orderId: string,
-  order: Order,
-  userId: string
-) {
-  const updatedItems = order.items.map(i => ({
-    ...i,
-    ...(i.status.current !== 'Canceled' &&
-      i.status.current !== 'Shipped' && {
-        status: {
-          current: 'Canceled' as const,
-          meta: {
-            ...i.status.meta,
-            Canceled: { user: userId, updatedAt: new Date().toISOString() },
-          },
-        },
-      }),
-    // todo: these were set to 0 but I think it would be good to keep the original values, can we do this?
-    // quantity: 0,
-    // itemTotal: 0,
-  }));
-  // Only what cancelling changes is written, so anything saved on the
-  // order since it was read (a Stripe confirmation, an invoice link) stays.
-  // The card refund is the whole charge; it is made in Stripe by hand and
-  // confirmed on the order like any other.
-  const result = await db.collection<StoreWithId>('stores').findOneAndUpdate(
-    { _id: new ObjectId(storeId) },
-    {
-      $set: {
-        'orders.$[order].orderStatus': 'Canceled',
-        'orders.$[order].items': updatedItems,
-        'orders.$[order].summary.subtotal': 0,
-        'orders.$[order].summary.salesTax': 0,
-        'orders.$[order].summary.shipping': 0,
-        'orders.$[order].summary.total': 0,
-        'orders.$[order].refund.status': 'Full',
-        'orders.$[order].refund.amount': order.summary.total,
-        'orders.$[order].refund.card': order.summary.total,
-      },
-    },
-    // Only an uncanceled order: two cancels racing cannot both write.
-    {
-      arrayFilters: [
-        { 'order.orderId': orderId, 'order.orderStatus': { $ne: 'Canceled' } },
-      ],
-      returnDocument: 'after',
-    }
-  );
-
-  return result.value;
-}
-
 interface OrderItemStatusInput {
   storeId: string;
   orderId: string;
