@@ -13,6 +13,17 @@ const handler = nc<Request, NextApiResponse>()
     if (!storeId || !ObjectId.isValid(storeId)) {
       return res.status(400).json({ error: 'A valid store id is required.' });
     }
+    // A given benefit, for an order that drew on one the store has since
+    // replaced. Refunds restore credit to the order's own benefit, so that
+    // is the one a refund has to be shown against.
+    const { benefitId } = req.query as { benefitId?: string | string[] };
+    if (typeof benefitId === 'string' && benefitId) {
+      const found = await memberBenefit.getById(req.db, benefitId);
+      // Only a benefit of the store in the path.
+      return res.json({
+        benefit: found && found.storeId === storeId ? found : null,
+      });
+    }
     const store = await req.db
       .collection('stores')
       .findOne(

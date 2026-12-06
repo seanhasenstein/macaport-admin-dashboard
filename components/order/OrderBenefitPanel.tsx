@@ -212,12 +212,12 @@ const OrderBenefitPanelStyles = styled.section`
 
   .pill {
     padding: 0.25rem 0.625rem;
-    color: #1c44b9;
+    color: #1c3a8f;
     font-size: 0.75rem;
     font-weight: 600;
     line-height: 1.2;
-    background-color: #fff;
-    border: 1px solid #8fa6e6;
+    background-color: #dbe5fc;
+    border: 1px solid #b5c6f3;
     border-radius: 9999px;
     white-space: nowrap;
   }

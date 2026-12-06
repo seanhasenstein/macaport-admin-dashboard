@@ -98,6 +98,25 @@ export async function updateInventoryProduct(
   return result.value;
 }
 
+// Adds to (or, with a negative number, takes from) one SKU's stock count in
+// a single write, so a sale or an edit made at the same moment is not
+// overwritten. Returns whether the SKU was found.
+export async function addToInventoryProductSkuInventory(
+  db: Db,
+  inventoryProductId: string,
+  inventorySkuId: string,
+  quantity: number
+) {
+  const result = await db
+    .collection<InventoryProductWithObjectId>('inventoryProducts')
+    .updateOne(
+      { inventoryProductId, 'skus.id': inventorySkuId },
+      { $inc: { 'skus.$[sku].inventory': quantity } },
+      { arrayFilters: [{ 'sku.id': { $eq: inventorySkuId } }] }
+    );
+  return result.modifiedCount === 1;
+}
+
 export async function updateInventoryProductSkusInventory(
   db: Db,
   inventoryProductId: string,

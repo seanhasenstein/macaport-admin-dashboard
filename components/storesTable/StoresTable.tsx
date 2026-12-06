@@ -138,6 +138,16 @@ export default function StoresTable({ stores, tableLabel }: Props) {
                               Orders: {s.ordersCount}
                             </div>
                           </div>
+                          {s.refundsToFinish > 0 && (
+                            <div
+                              className="refunds-to-finish"
+                              title="A card still to refund in Stripe, a refund email that did not go out, or a refunded item still queued to be made"
+                            >
+                              {s.refundsToFinish === 1
+                                ? '1 refund to finish'
+                                : `${s.refundsToFinish} refunds to finish`}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </TdLink>
@@ -294,6 +304,19 @@ const StoresTableStyles = styled.div`
       font-size: 0.5rem;
       color: #a3a3a3;
     }
+  }
+
+  .refunds-to-finish {
+    margin: 0.375rem 0 0;
+    padding: 0.0625rem 0.375rem;
+    display: inline-block;
+    color: #92400e;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+    background-color: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 0.25rem;
   }
 
   .notify-td {

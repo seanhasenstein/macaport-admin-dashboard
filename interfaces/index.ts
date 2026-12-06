@@ -1,7 +1,7 @@
 import { NextApiRequest } from 'next';
 import { Db, MongoClient } from 'mongodb';
 import { Adjustment } from '../core/pricing/priceOrder';
-import { OrderBenefitUse } from '../core/memberBenefits/types';
+import { BenefitType, OrderBenefitUse } from '../core/memberBenefits/types';
 
 export interface InventoryColor {
   id: string;
@@ -229,6 +229,10 @@ export interface StoresTableStore {
   closeDate: string | null;
   products: number;
   ordersCount: number;
+  // Orders with a refund someone still has to finish: a card to refund in
+  // Stripe, a refund email that did not go out, or a refunded item still
+  // queued to be made.
+  refundsToFinish: number;
   ordersStatusTotals: StoresTableOrders;
 }
 
@@ -306,10 +310,103 @@ export interface ReturnedItem {
   quantity: number;
 }
 
+export interface RefundEmailItem {
+  name: string;
+  // "White · L"
+  detail: string;
+  // What was printed on it for this customer, a line each: "Name: Smith
+  // (back)". Absent when the item had none, and on older records.
+  personalization?: string[];
+  quantity: number;
+  // The listed price of one, in cents. Saved only when the email also shows
+  // how the refund adds up, so the item amounts and that list agree.
+  price?: number;
+  // Whether the customer sent it back, it was taken off the order before
+  // it ever shipped, or it was paid back and left on the order to be made
+  // and shipped. Absent on older records, which read as returned.
+  kind?: 'returned' | 'canceled' | 'refunded';
+}
+
+// Why a refund was made, in the admin's words. Internal: shown on the
+// order, never sent to the customer.
+export interface RefundNote {
+  // Anything the admin typed. Empty when they only picked a reason.
+  text: string;
+  // One of the common reasons, when the admin picked one. Absent on notes
+  // recorded before there was a list to pick from.
+  reason?: string;
+  // The id of the refund's email record, when the refund moved money, so
+  // the reason shows with that refund. Absent on older notes.
+  refundId?: string;
+  // Recorded with a return or a cancel that moved no money. It belongs to
+  // none of the refunds, so it shows on its own with its date, and is never
+  // matched to a refund that happened to be recorded around the same time.
+  noMoney?: true;
+  at: string;
+  by: string;
+}
+
+// What one refund is made of, in cents: the items, what a discount or a
+// free item had taken off them, the tax and the shipping. Worked out by
+// re-pricing the order before and after, so the lines add up to the total.
+export interface RefundBreakdown {
+  // The listed price of what came back with this refund.
+  items: number;
+  // What a discount or a free item had taken off those items. Zero or
+  // negative: it makes the refund smaller.
+  benefit: number;
+  salesTax: number;
+  // Positive when shipping is refunded. Negative when what is kept no
+  // longer earns free shipping, so shipping is charged against the refund.
+  shipping: number;
+  // The shipping still charged on the order after this refund.
+  shippingKept: number;
+  // items + benefit + salesTax + shipping.
+  total: number;
+}
+
+// One refund's email to the customer: what it said and what became of it.
+// Each recorded refund that changes something for the customer adds one.
+export interface RefundEmailRecord {
+  id: string;
+  // pending: recorded with the refund, outcome not yet written. It only
+  //   lasts if the request died mid-send, so it reads as "unconfirmed".
+  // sent: the mail server accepted it. Not proof that it arrived.
+  // failed: the send threw.
+  // told: an admin told the customer some other way and closed it off.
+  status: 'pending' | 'sent' | 'failed' | 'told';
+  // The customer's address the email is for.
+  to: string;
+  // Where it actually went. Differs from `to` only outside production,
+  // where customer email is redirected to a test inbox.
+  deliveredTo?: string;
+  // When, and by which admin, the status was last set.
+  at: string;
+  by: string;
+  // When, and by which admin, the refund itself was recorded. `at` and `by`
+  // move when the email is sent again; these do not. Absent on older
+  // records, which fall back to `at` and `by`.
+  recordedAt?: string;
+  recordedBy?: string;
+  // What the email says, kept so it can be sent again as it was meant.
+  card: number;
+  creditRestored: number;
+  benefitType: BenefitType | null;
+  benefitLabel: string;
+  items: RefundEmailItem[];
+  // How the refund adds up, when it could be worked out to the cent.
+  // Absent on older records and on refunds by amount.
+  breakdown?: RefundBreakdown;
+  // A few words from the admin to the customer, shown in the email.
+  note?: string;
+}
+
 export interface OrderRefund {
   status: 'None' | 'Partial' | 'Full';
-  // Cents refunded to the card so far. Kept equal to `card` for new refunds;
-  // cancel writes the order total here.
+  // Cents refunded to the card so far. Kept equal to `card` for new refunds.
+  // The old cancel, since removed, wrote the order's total here and zeroed
+  // the order's own totals, so on those orders this is the only record of
+  // what was charged.
   amount: number;
   // Cents Macaport refunds to the card in Stripe by hand, cumulative.
   card?: number;
@@ -325,6 +422,14 @@ export interface OrderRefund {
   stripeRefunded?: number;
   stripeRefundedAt?: string;
   stripeRefundedBy?: string;
+  // The customer email for each refund, oldest first. Absent on refunds
+  // recorded before this was tracked; those are unknown, not unsent.
+  emails?: RefundEmailRecord[];
+  // The reason given for each refund that had one, oldest first.
+  notes?: RefundNote[];
+  // How the last return treated the shipping charge: worked out again for
+  // what was kept, or left as it was charged. Absent means re-priced.
+  shipping?: 'reprice' | 'keep';
 }
 
 export interface Order {

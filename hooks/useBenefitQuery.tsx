@@ -5,11 +5,23 @@ export function benefitQueryKey(storeId: string | undefined) {
   return ['benefit', storeId];
 }
 
-export function useBenefitQuery(storeId: string | undefined, enabled = true) {
+// The store's current benefit, or, given `benefitId`, that benefit: the one
+// an order drew on, which the store may have replaced since.
+export function useBenefitQuery(
+  storeId: string | undefined,
+  enabled = true,
+  benefitId?: string
+) {
   return useQuery<MemberBenefit | null>(
-    benefitQueryKey(storeId),
+    benefitId
+      ? [...benefitQueryKey(storeId), benefitId]
+      : benefitQueryKey(storeId),
     async () => {
-      const response = await fetch(`/api/stores/${storeId}/benefit`);
+      const response = await fetch(
+        `/api/stores/${storeId}/benefit${
+          benefitId ? `?benefitId=${encodeURIComponent(benefitId)}` : ''
+        }`
+      );
       if (!response.ok) {
         throw new Error('Failed to fetch the member benefit.');
       }
