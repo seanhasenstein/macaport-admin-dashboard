@@ -1,7 +1,8 @@
 // The storefront's shared email layout (logo, white card, footer), copied
 // from macaport/macaport utils/email.ts so customer emails from the
 // dashboard look like the ones from the storefront. Re-copy these if the
-// storefront changes its shell. Server-only, plain strings.
+// storefront changes its shell. Plain strings with no server imports, so
+// the refund modal can render the same email in the browser.
 
 export const FONT = `-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`;
 
@@ -21,6 +22,8 @@ const LOGO_RATIO = 400 / 105;
 export const MACAPORT_ADDRESS =
   'Macaport LLC, 3080 Frederick Farm Ln. Suite 101, New London, WI 54961';
 
+export const SUPPORT_EMAIL = 'support@macaport.com';
+
 export function escapeHtml(value: string) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -35,16 +38,6 @@ export function escapeHtml(value: string) {
 export function storePhrase(storeName: string) {
   const name = storeName.trim();
   return /\b(store|shop)$/i.test(name) ? name : `${name} store`;
-}
-
-// Label above value, which holds up on a phone. The value is inserted as is,
-// so callers escape it.
-export function summaryRowHtml(label: string, value: string, last = false) {
-  return `<tr><td style="padding:14px 0;${
-    last ? '' : `border-bottom:1px solid ${BORDER_SOFT};`
-  }"><div style="margin:0 0 3px;color:#737373;font-family:${FONT};font-size:12px;line-height:1.4;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;">${escapeHtml(
-    label
-  )}</div><div style="margin:0;color:#171717;font-family:${FONT};font-size:15px;line-height:1.55;">${value}</div></td></tr>`;
 }
 
 export const table = (rows: string) =>

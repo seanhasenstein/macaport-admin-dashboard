@@ -72,6 +72,20 @@ export function orderAdjustments(order: Order): Adjustment[] {
   return adjustments;
 }
 
+// The two places an adjustment sits in an order's totals. A discount or a
+// free item lowers the price, so it comes before the tax charged on that
+// price. A credit is a payment toward the whole order, tax and shipping
+// included, so it comes after them, and so does a waived small balance.
+// This is the order core/pricing/priceOrder.ts applies them in.
+export function splitAdjustments(adjustments: Adjustment[]) {
+  const isPayment = (a: Adjustment) =>
+    a.kind === 'credit' || a.kind === 'waived';
+  return {
+    priceCuts: adjustments.filter(a => !isPayment(a)),
+    payments: adjustments.filter(isPayment),
+  };
+}
+
 // What the benefit took off this order, as a positive number of cents. The
 // waived small balance is Macaport's, not the benefit's, so it is left out.
 export function orderBenefitAmount(order: Order) {
@@ -92,6 +106,21 @@ export function memberEnded(
     m => normalizeEmail(m.email) === normalizeEmail(email)
   );
   return Boolean(member && (member as { endedAt?: string }).endedAt);
+}
+
+// Cents that have gone, or are owed, back to the card. Orders canceled
+// before card refunds were tracked recorded only `amount`, which is what
+// went back to the card.
+export function cardRefunded(order: Order) {
+  return order.refund?.card ?? order.refund?.amount ?? 0;
+}
+
+// What the card was charged. The old cancel zeroed an order's totals and
+// kept the charge only as the refund, so for those orders the refund is the
+// one record of it. A card is never refunded more than it paid, so the
+// larger of the two is the charge.
+export function cardCharged(order: Order) {
+  return Math.max(order.summary.total, cardRefunded(order));
 }
 
 // Cents recorded as owed back to the card that nobody has yet confirmed

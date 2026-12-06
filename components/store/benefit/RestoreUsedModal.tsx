@@ -23,7 +23,7 @@ type Props = {
   onCancel: () => void;
 };
 
-// Lowers `used` by hand, for anything the refund calculator cannot express.
+// Lowers `used` by hand, for anything "Record a refund" cannot express.
 export default function RestoreUsedModal(props: Props) {
   const ref = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -46,8 +46,8 @@ export default function RestoreUsedModal(props: Props) {
       <div ref={ref} className="modal narrow">
         <h3>Restore to {member.email}</h3>
         <p>
-          Lowers what this member has used. Use the refund calculator on the
-          order for a return; this is for anything it cannot express.
+          Lowers what this member has used. Use &ldquo;Record a refund&rdquo; on
+          the order for a return; this is for anything it cannot express.
         </p>
         <div className="summary-box">
           <div className="row">

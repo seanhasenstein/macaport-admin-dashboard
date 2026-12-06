@@ -13,6 +13,8 @@ import Menu from '../common/Menu';
 
 import { Order, Store } from '../../interfaces';
 import { useOrderMutation } from '../../hooks/useOrderMutations';
+import { formatToMoney } from '../../utils';
+import { refundLeft, refundedStillQueued } from '../../utils/refund';
 
 type Props = {
   stripeId: string;
@@ -22,7 +24,9 @@ type Props = {
       'unfulfilled' | 'personalization' | 'filtered' | 'single' | undefined
     >
   >;
-  setShowCancelOrderModal: React.Dispatch<React.SetStateAction<boolean>>;
+  // Canceling an order is a refund of everything that has not shipped, so
+  // it opens the refund modal set up for that.
+  openCancelOrder: () => void;
   store: Store;
   openTriggerStoreShipmentModal: () => void;
   openRefundModal: () => void;
@@ -32,7 +36,7 @@ export default function OrderSidebarMenu({
   stripeId,
   order,
   setPrintOption,
-  setShowCancelOrderModal,
+  openCancelOrder,
   openTriggerStoreShipmentModal,
   openRefundModal,
   store,
@@ -41,6 +45,40 @@ export default function OrderSidebarMenu({
   const canUnmarkPrinted =
     order.orderStatus === 'Unfulfilled' && order.meta.receiptPrinted;
   const [isOpen, setIsOpen] = React.useState(false);
+
+  // What a refund could still give back. With nothing left the item stays
+  // in the menu, switched off, so it is clear why rather than just missing.
+  const left = refundLeft(order);
+  const nothingLeft = left.card === 0 && left.benefit === 0;
+  const refundSubtitle = nothingLeft
+    ? 'Nothing left to refund on this order'
+    : left.card === 0
+    ? order.benefit?.type === 'credit'
+      ? `Card fully refunded. ${formatToMoney(
+          left.benefit,
+          true
+        )} of credit can still be restored`
+      : "Card fully refunded. The member's benefit can still be restored"
+    : 'Recorded here. You make the card refund in Stripe';
+  // Cancel is about the items, not the money: an order can be paid back in
+  // full and still be queued to be made and shipped.
+  const canCancelItems = order.items.some(
+    item =>
+      item.status?.current !== 'Shipped' && item.status?.current !== 'Canceled'
+  );
+  const alreadyRefunded =
+    canCancelItems &&
+    order.items.every(
+      item =>
+        item.status?.current === 'Shipped' ||
+        item.status?.current === 'Canceled' ||
+        refundedStillQueued(order).some(q => q.id === item.id)
+    );
+  const cancelSubtitle = !canCancelItems
+    ? 'Everything has shipped or is already canceled'
+    : alreadyRefunded
+    ? 'Already refunded. Takes what has not shipped off the order'
+    : 'Refund and cancel everything not yet shipped';
 
   const toggleSidebar = () => setIsOpen(!isOpen);
   const closeSidebar = () => setIsOpen(false);
@@ -55,7 +93,7 @@ export default function OrderSidebarMenu({
     e: React.MouseEvent<HTMLButtonElement, MouseEvent>
   ) => {
     e.stopPropagation();
-    setShowCancelOrderModal(true);
+    openCancelOrder();
     setIsOpen(false);
   };
 
@@ -113,10 +151,13 @@ export default function OrderSidebarMenu({
             <CreditCardIcon className="icon" strokeWidth={2} />
             View in Stripe dashboard
           </a>
-          {order.orderStatus !== 'Canceled' && (
+          {/* A canceled order can still have money on the card: kept
+              shipping, or a line canceled from its own menu. */}
+          {(order.orderStatus !== 'Canceled' || !nothingLeft) && (
             <button
               type="button"
               className="menu-button"
+              disabled={nothingLeft}
               onClick={e => {
                 e.stopPropagation();
                 openRefundModal();
@@ -125,21 +166,25 @@ export default function OrderSidebarMenu({
             >
               <ReceiptRefundIcon className="icon" strokeWidth={2} />
               <span>
-                Refund calculator
-                <span className="subtitle">
-                  Split a return between the card and credit
-                </span>
+                Record a refund
+                <span className="subtitle">{refundSubtitle}</span>
               </span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleCancelClick}
-            className="menu-button"
-          >
-            <XCircleIcon className="icon" strokeWidth={2} />
-            Cancel order
-          </button>
+          {order.orderStatus !== 'Canceled' && (
+            <button
+              type="button"
+              onClick={handleCancelClick}
+              className="menu-button"
+              disabled={!canCancelItems}
+            >
+              <XCircleIcon className="icon" strokeWidth={2} />
+              <span>
+                Cancel order
+                <span className="subtitle">{cancelSubtitle}</span>
+              </span>
+            </button>
+          )}
         </div>
       </OrderSidebarMenuStyles>
     </Menu>
@@ -176,10 +221,17 @@ const OrderSidebarMenuStyles = styled.div`
     &:last-child {
       border-bottom: none;
     }
-    &:hover {
+    &:hover:not(:disabled) {
       color: #000;
       .icon {
         color: #71717a;
+      }
+    }
+    &:disabled {
+      cursor: default;
+      color: #9ca3af;
+      .subtitle {
+        color: #9ca3af;
       }
     }
     .icon {

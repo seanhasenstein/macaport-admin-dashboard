@@ -123,8 +123,6 @@ type Props = {
   setSelectedOrder: React.Dispatch<React.SetStateAction<Order | undefined>>;
   setPrintOption: React.Dispatch<React.SetStateAction<PrintOption | undefined>>;
   setFilteredOrdersForPrint: React.Dispatch<React.SetStateAction<Order[]>>;
-  showCancelOrderModal: boolean;
-  setShowCancelOrderModal: React.Dispatch<React.SetStateAction<boolean>>;
   openTriggerStoreShipmentModal: () => void;
   openCSVModal: () => void;
   viewOrders: Order[];
@@ -159,8 +157,6 @@ export default function OrdersTable({
   setSelectedOrder,
   setPrintOption,
   setFilteredOrdersForPrint,
-  showCancelOrderModal,
-  setShowCancelOrderModal,
   openTriggerStoreShipmentModal,
   openCSVModal,
   viewOrders,
@@ -904,8 +900,6 @@ export default function OrdersTable({
               updateSelectedOrder,
               store,
               setPrintOption,
-              showCancelOrderModal,
-              setShowCancelOrderModal,
               openTriggerStoreShipmentModal,
             }}
           />
