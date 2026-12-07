@@ -21,8 +21,6 @@ type Props = {
     >
   >;
   setFilteredOrdersForPrint: React.Dispatch<React.SetStateAction<Order[]>>;
-  showCancelOrderModal: boolean;
-  setShowCancelOrderModal: React.Dispatch<React.SetStateAction<boolean>>;
   openTriggerStoreShipmentModal: () => void;
   openCSVModal: () => void;
   viewOptions: OrderViewOption[];

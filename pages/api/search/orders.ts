@@ -26,7 +26,8 @@ const handler = nc<ExtendedRequest, NextApiResponse>()
     try {
       const { searchTerm, page = 1, limit = 1000 } = req.query;
 
-      const trimmedSearchTerm = searchTerm?.trim();
+      // Order numbers are shown with a "#" that is not part of the id.
+      const trimmedSearchTerm = searchTerm?.trim().replace(/^#\s*/, '');
 
       if (!trimmedSearchTerm || trimmedSearchTerm.length < 3) {
         res.json({ results: [] });
@@ -94,15 +95,17 @@ const handler = nc<ExtendedRequest, NextApiResponse>()
       }
 
       let ordersResult: OrderSearchResult[] = [];
+      // Capitals do not matter: "sean" finds Sean.
+      const needle = trimmedSearchTerm.toLowerCase();
 
       for (const store of storesResult) {
         const reducedOrders = store.orders.reduce((acc, o) => {
           if (
-            o.orderId.includes(trimmedSearchTerm) ||
-            o.customer.email.includes(trimmedSearchTerm) ||
-            `${o.customer.firstName} ${o.customer.lastName}`.includes(
-              trimmedSearchTerm
-            )
+            [
+              o.orderId,
+              o.customer.email,
+              `${o.customer.firstName} ${o.customer.lastName}`,
+            ].some(value => value.toLowerCase().includes(needle))
           ) {
             const reducedOrder = {
               id: o.orderId,

@@ -1,6 +1,8 @@
 import { InventoryProduct, Order, OrderStatusKey, Store } from '../interfaces';
 import { hydrateOrderItemsWithArtworkId } from './orderItem';
 import { stripeRefundDue } from './memberBenefit';
+import { unsentRefundEmails } from './refundEmail';
+import { refundedStillQueued } from './refund';
 
 export type OrderView = number | 'all' | 'outstanding';
 
@@ -15,10 +17,24 @@ const SETTLED_ORDER_STATUSES: ReadonlySet<string> = new Set([
 ]);
 
 // Outstanding means someone still has to do something: fulfil or ship it,
-// or refund a card that is still owed money in Stripe.
+// refund a card that is still owed money in Stripe, or tell a customer
+// about a refund whose email did not go out.
 export function isOrderOutstanding(order: Order): boolean {
   return (
-    !SETTLED_ORDER_STATUSES.has(order.orderStatus) || stripeRefundDue(order) > 0
+    !SETTLED_ORDER_STATUSES.has(order.orderStatus) ||
+    stripeRefundDue(order) > 0 ||
+    unsentRefundEmails(order).length > 0
+  );
+}
+
+// A refund someone still has to finish: the card is owed money in Stripe,
+// the customer's email did not go out, or an item that was paid back in
+// full is still queued to be made and shipped.
+export function refundToFinish(order: Order): boolean {
+  return (
+    stripeRefundDue(order) > 0 ||
+    unsentRefundEmails(order).length > 0 ||
+    refundedStillQueued(order).length > 0
   );
 }
 

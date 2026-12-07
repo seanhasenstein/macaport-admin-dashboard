@@ -1,18 +1,9 @@
 import nodemailer from 'nodemailer';
+import { Db, ObjectId } from 'mongodb';
 
-import { BenefitType } from '../core/memberBenefits/types';
-import {
-  escapeHtml,
-  heading,
-  lede,
-  MACAPORT_ADDRESS,
-  noteBox,
-  shellHtml,
-  standardFooter,
-  storePhrase,
-  summaryRowHtml,
-  table,
-} from './emailLayout';
+import { RefundEmailRecord } from '../interfaces';
+import { SUPPORT_EMAIL } from './emailLayout';
+import { refundEmail } from './refundEmail';
 
 // Only production may email a real customer. Anywhere else, a recipient on
 // EMAIL_ALLOWLIST (exact addresses or @domains, comma separated) is
@@ -101,160 +92,97 @@ export function fromAddress(from: string) {
   return (match ? match[1] : from).trim();
 }
 
-export const SUPPORT_EMAIL = 'support@macaport.com';
-
-export interface RefundEmailItem {
-  name: string;
-  // "White · L"
-  detail: string;
-  quantity: number;
-}
-
-function money(cents: number) {
-  return `$${(cents / 100).toFixed(2)}`;
-}
-
-function restoredValue(benefitType: BenefitType | null, amount: number) {
-  if (benefitType === 'freeItem') {
-    return `${amount} free ${amount === 1 ? 'item' : 'items'}`;
+// Sends one refund note and writes the outcome onto its record on the
+// order, so the dashboard can say later whether the customer was told.
+// Never throws: a failed send is an outcome, and it is recorded as one.
+// "sent" means the mail server accepted the message, not that it arrived.
+export async function sendRefundEmail(
+  db: Db,
+  {
+    storeId,
+    orderId,
+    storeName,
+    firstName,
+    placedAt,
+    record,
+    number,
+    by,
+  }: {
+    storeId: string;
+    orderId: string;
+    storeName: string;
+    // The customer's, for the greeting.
+    firstName?: string;
+    // When the order was placed.
+    placedAt?: string;
+    record: RefundEmailRecord;
+    // Which refund this is on the order, from 1. Goes in the subject.
+    number: number;
+    // The admin whose click sent it.
+    by: string;
   }
-  return money(amount);
-}
-
-const CARD_TIMING =
-  'It usually shows up on your statement within 5 to 10 business days.';
-
-// The refund note, in the storefront's email layout. It goes out when the
-// refund is recorded, which is before anyone has refunded the card in
-// Stripe, so the card line says the refund is coming, never that it is done.
-export function refundEmail({
-  orderId,
-  storeName,
-  card,
-  creditRestored,
-  benefitType,
-  benefitLabel,
-  items,
-}: {
-  orderId: string;
-  storeName: string;
-  card: number;
-  creditRestored: number;
-  benefitType: BenefitType | null;
-  benefitLabel: string;
-  items: RefundEmailItem[];
-}) {
-  const store = storePhrase(storeName);
-  const restored = restoredValue(benefitType, creditRestored);
-  const title =
-    card > 0
-      ? 'Your refund is on its way'
-      : `Your ${benefitLabel} has been restored`;
-  const preheader =
-    card > 0
-      ? `We're refunding ${money(card)} to your card for order #${orderId}.`
-      : `${restored} is back on your ${benefitLabel} for order #${orderId}.`;
-
-  const rows: Array<[string, string]> = [];
-  if (card > 0) {
-    rows.push([
-      'Refund to your card',
-      `<strong>${money(
-        card
-      )}</strong><br /><span style="color:#737373;font-size:13px;">${CARD_TIMING}</span>`,
-    ]);
-  }
-  if (creditRestored > 0) {
-    rows.push([
-      `Restored to your ${benefitLabel}`,
-      `<strong>${escapeHtml(
-        restored
-      )}</strong><br /><span style="color:#737373;font-size:13px;">Ready to use on your next order.</span>`,
-    ]);
-  }
-  if (items.length > 0) {
-    rows.push([
-      items.length === 1 ? 'Item returned' : 'Items returned',
-      items
-        .map((i, n) => {
-          const meta = [
-            i.detail,
-            i.quantity > 1 ? `Qty ${i.quantity}` : '',
-          ].filter(Boolean);
-          return `<div style="margin:${n === 0 ? 0 : 10}px 0 0;">${escapeHtml(
-            i.name
-          )}${
-            meta.length
-              ? `<br /><span style="color:#737373;font-size:13px;">${escapeHtml(
-                  meta.join(' · ')
-                )}</span>`
-              : ''
-          }</div>`;
-        })
-        .join(''),
-    ]);
+) {
+  let status: 'sent' | 'failed' = 'failed';
+  let deliveredTo: string | null = null;
+  let redirected = false;
+  try {
+    const result = await sendEmail({
+      to: record.to,
+      ...refundEmail({
+        orderId,
+        storeName,
+        firstName,
+        placedAt,
+        card: record.card,
+        creditRestored: record.creditRestored,
+        benefitType: record.benefitType,
+        benefitLabel: record.benefitLabel,
+        items: record.items,
+        breakdown: record.breakdown,
+        note: record.note,
+        number,
+      }),
+      fromName: 'Macaport',
+      replyTo: SUPPORT_EMAIL,
+    });
+    status = 'sent';
+    deliveredTo = result.deliveredTo;
+    redirected = result.redirected;
+  } catch (error) {
+    console.error(`Refund email for order ${orderId} failed`, error);
   }
 
-  const body = `${heading(escapeHtml(title))}${lede(
-    `For order <strong style="color:#171717;white-space:nowrap;">#${escapeHtml(
-      orderId
-    )}</strong> from the ${escapeHtml(store)}.`
-  )}<div style="margin:12px 0 0;">${table(
-    rows
-      .map(([label, value], i) =>
-        summaryRowHtml(label, value, i === rows.length - 1)
-      )
-      .join('')
-  )}</div>${noteBox(
-    `Questions about this refund? Reply to this email, or write to <a href="mailto:${SUPPORT_EMAIL}" style="color:#737373;">${SUPPORT_EMAIL}</a>.`
-  )}`;
-
-  const footer = standardFooter(
-    `You are receiving this because of your order <span style="white-space:nowrap;">#${escapeHtml(
-      orderId
-    )}</span> from the ${escapeHtml(store)} at macaport.com.`
-  );
-
-  const lines = [
-    `${title}`,
-    '',
-    `For order #${orderId} from the ${store}.`,
-    '',
-  ];
-  if (card > 0) {
-    lines.push(`Refund to your card: ${money(card)}`, CARD_TIMING, '');
-  }
-  if (creditRestored > 0) {
-    lines.push(
-      `Restored to your ${benefitLabel}: ${restored}`,
-      'Ready to use on your next order.',
-      ''
+  try {
+    const prefix = 'orders.$[order].refund.emails.$[email]';
+    await db.collection('stores').updateOne(
+      { _id: new ObjectId(storeId) },
+      {
+        $set: {
+          [`${prefix}.status`]: status,
+          [`${prefix}.at`]: new Date().toISOString(),
+          [`${prefix}.by`]: by,
+          ...(deliveredTo && { [`${prefix}.deliveredTo`]: deliveredTo }),
+        },
+      },
+      {
+        // Only while it is still waiting on this send. If an admin marked
+        // the customer as told in the meantime, that stands.
+        arrayFilters: [
+          { 'order.orderId': orderId },
+          { 'email.id': record.id, 'email.status': 'pending' },
+        ],
+      }
+    );
+  } catch (error) {
+    // The record stays "pending", which the dashboard shows as unconfirmed.
+    console.error(
+      `Refund email for order ${orderId} was ${status} but that could not be recorded`,
+      error
     );
   }
-  if (items.length > 0) {
-    lines.push(items.length === 1 ? 'Item returned:' : 'Items returned:');
-    for (const i of items) {
-      lines.push(
-        `- ${i.name}${i.detail ? `, ${i.detail}` : ''}${
-          i.quantity > 1 ? ` x ${i.quantity}` : ''
-        }`
-      );
-    }
-    lines.push('');
-  }
-  lines.push(
-    `Questions about this refund? Reply to this email, or write to ${SUPPORT_EMAIL}.`,
-    '',
-    'Macaport',
-    MACAPORT_ADDRESS
-  );
 
   return {
-    subject:
-      card > 0
-        ? `Your refund for ${store} order #${orderId}`
-        : `Your ${benefitLabel} is restored for order #${orderId}`,
-    text: lines.join('\n'),
-    html: shellHtml({ title, preheader, body, footer }),
+    emailed: status === 'sent',
+    redirectedTo: redirected ? deliveredTo : null,
   };
 }

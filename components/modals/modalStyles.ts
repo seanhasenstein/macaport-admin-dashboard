@@ -17,7 +17,9 @@ export const ModalStyles = styled.div`
     margin: -4rem 0 0;
     padding: 2rem 2.25rem 1.5rem;
     max-width: 36rem;
-    max-height: calc(100vh - 4rem);
+    /* With the upward nudge above, a modal at its full height sits 2rem
+       below the top of the window instead of flush against it. */
+    max-height: calc(100vh - 8rem);
     overflow-y: auto;
     width: 100%;
     text-align: left;
@@ -183,6 +185,108 @@ export const ModalStyles = styled.div`
 
   .form-footer .buttons {
     margin: 0;
+    flex-shrink: 0;
+  }
+
+  /* Stays at the bottom of the modal while a long form scrolls behind it,
+     so what confirming will do and the button to do it are always in
+     view. */
+  .form-footer.sticky {
+    position: sticky;
+    bottom: -1.5rem;
+    z-index: 2;
+    padding-top: 0.75rem;
+    padding-bottom: 0.875rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    box-shadow: 0 -4px 12px -6px rgb(0 0 0 / 0.12);
+  }
+
+  /* What confirming does gets the full width, above the buttons. */
+  .footer-summary {
+    grid-column: 1 / -1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.0625rem;
+  }
+
+  @media (max-width: 640px) {
+    .form-footer.sticky {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .footer-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #6b7280;
+  }
+
+  /* Each thing confirming does, as a labelled value in a row: what it
+     touches above, what happens to it below. */
+  .footer-facts {
+    margin: 0.5rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem 0;
+  }
+
+  .footer-facts .fact {
+    padding: 0 1rem;
+    border-left: 1px solid #e5e7eb;
+  }
+
+  .footer-facts .fact:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+
+  .footer-facts dt {
+    font-size: 0.6875rem;
+    line-height: 1.4;
+    color: #6b7280;
+    white-space: nowrap;
+  }
+
+  .footer-facts dd {
+    margin: 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: #111827;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The card refund is the one thing left to do by hand, so it is the one
+     value with a fill: the same amber as "Stripe refund due". */
+  .footer-facts .fact.due dd {
+    margin: 0.0625rem 0 0;
+    padding: 0 0.375rem;
+    display: inline-block;
+    color: #78350f;
+    background-color: #fde9a8;
+    border-radius: 0.25rem;
+  }
+
+  .footer-facts .fact.none dd {
+    color: #6b7280;
+    font-weight: 500;
+  }
+
+  .footer-facts .fact.done dd {
+    color: #166534;
+  }
+
+  /* A label with an amount in it stays on one line; the note beside the
+     buttons is what wraps. */
+  .form-footer .buttons button {
+    white-space: nowrap;
   }
 
   .footer-note {
@@ -567,7 +671,6 @@ export const ModalStyles = styled.div`
       border-radius: 0 0 0.375rem 0.375rem;
     }
   }
-  }
 
   .check-list {
     display: flex;
@@ -715,6 +818,141 @@ export const ModalStyles = styled.div`
     background-color: #ecfdf5;
     border: 1px solid #a7f3d0;
     border-radius: 0.375rem;
+  }
+
+  /* The customer email, shown like a message: who it goes to, its subject,
+     and the email itself behind a toggle. */
+  .email-card {
+    background-color: #fff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    overflow: hidden;
+  }
+
+  .email-head {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.375rem 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+
+  .email-head dt {
+    color: #6b7280;
+  }
+
+  .email-head dd {
+    margin: 0;
+    color: #111827;
+    overflow-wrap: anywhere;
+  }
+
+  .email-head dd.subject {
+    font-weight: 500;
+  }
+
+  /* The customer's email, always on show: its top by default, cut off with
+     a fade so it is plainly the start of something longer, and all of it
+     once opened. */
+  .email-peek {
+    position: relative;
+    overflow: hidden;
+    border-top: 1px solid #e5e7eb;
+    cursor: pointer;
+  }
+
+  .email-peek.open {
+    cursor: default;
+  }
+
+  .email-peek:not(.open)::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 5rem;
+    background: linear-gradient(
+      to bottom,
+      rgb(240 240 240 / 0),
+      rgb(240 240 240 / 0.95)
+    );
+    pointer-events: none;
+  }
+
+  .email-peek-label {
+    margin: 0;
+    padding: 0.5rem 1rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #6b7280;
+    background-color: #f9fafb;
+    border-bottom: 1px solid #e5e7eb;
+  }
+
+  .email-toggle {
+    width: 100%;
+    padding: 0.625rem 1rem;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.2;
+    color: #1c44b9;
+    background-color: #fff;
+    border: none;
+    border-top: 1px solid #e5e7eb;
+    cursor: pointer;
+    transition: background-color 100ms linear;
+  }
+
+  .email-toggle:hover {
+    background-color: #f5f8ff;
+  }
+
+  .email-toggle:focus {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+
+  .email-toggle:focus-visible {
+    box-shadow: inset 0 0 0 2px #1c44b9;
+  }
+
+  .email-toggle svg {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+    color: currentColor;
+    transition: transform 150ms ease;
+  }
+
+  .email-toggle[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+
+  /* The email as the customer gets it. Sized to its content and inert, so
+     the modal is the only thing that scrolls and its links go nowhere. */
+  .email-card iframe {
+    display: block;
+    /* The height set on it is the email's own height, so the border must sit
+       outside that or the frame grows a scrollbar of its own. */
+    box-sizing: content-box;
+    width: 100%;
+    border: none;
+    pointer-events: none;
+  }
+
+  .summary-box .row .value {
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
   }
 
   .sentence.muted {
@@ -875,44 +1113,1030 @@ export const ModalStyles = styled.div`
     text-decoration: underline;
   }
 
+  /* Small capitals in the colours the order sidebar uses for each status. */
+  .status-pill,
+  .item-status {
+    padding: 0.0625rem 0.4375rem;
+    display: inline-block;
+    font-size: 0.625rem;
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: #3f3f46;
+    background-color: #f4f4f5;
+    border: 1px solid #d4d4d8;
+    border-radius: 0.25rem;
+  }
+
+  .status-pill.unfulfilled,
+  .item-status.unfulfilled {
+    color: #630303;
+    background-color: #fff1f1;
+    border-color: #fecbcb;
+  }
+
+  .status-pill.fulfilled,
+  .status-pill.printed,
+  .item-status.fulfilled,
+  .item-status.backordered {
+    color: #5e4c02;
+    background-color: #fffbeb;
+    border-color: #fce277;
+  }
+
+  .status-pill.shipped,
+  .status-pill.partiallyshipped,
+  .status-pill.completed,
+  .item-status.shipped {
+    color: #0c3727;
+    background-color: #e5f9f2;
+    border-color: #95e8ca;
+  }
+
+  /* The gap before an item's status is a space, not a margin: when the
+     status wraps onto its own line the space goes, and the status starts
+     at the left edge with the lines above it. */
+  .status-gap {
+    word-spacing: 0.25rem;
+  }
+
+  /* The order at a glance: who and when on the left, the money on the
+     right, so the refund below can be read against what was charged. */
+  .order-summary {
+    margin: 0.5rem 0 1rem;
+    display: grid;
+    /* The money takes the room its longest label needs, up to under half,
+       so a label like "Already refunded to card" stays on one line. The
+       list of who and when gets the rest. */
+    grid-template-columns: minmax(0, 1fr) fit-content(46%);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    background-color: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.375rem;
+  }
+
+  .order-summary dl {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  .order-summary dl > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .order-summary dt {
+    flex-shrink: 0;
+    color: #6b7280;
+  }
+
+  .order-summary dd {
+    margin: 0;
+    min-width: 0;
+    text-align: right;
+    color: #111827;
+    overflow-wrap: anywhere;
+  }
+
+  .order-summary dd .sub {
+    display: block;
+    font-size: 0.75rem;
+    color: #6b7280;
+  }
+
+  /* Who and when reads as a list: labels in one column, values starting at
+     the same edge beside them. Only the money is right-aligned. */
+  .order-summary .facts > div {
+    justify-content: flex-start;
+    gap: 0.75rem;
+  }
+
+  .order-summary .facts dt {
+    width: 4.5rem;
+  }
+
+  .order-summary .facts dd {
+    text-align: left;
+  }
+
+  .order-summary .totals {
+    border-left: 1px solid #e5e7eb;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A long benefit name wraps instead of pushing its amount out. */
+  .order-summary .totals dt {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .order-summary .totals dd {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .order-summary .totals .total {
+    margin-top: 0.125rem;
+    padding-top: 0.4375rem;
+    border-top: 1px solid #e5e7eb;
+  }
+
+  .order-summary .totals .total dt,
+  .order-summary .totals .total dd {
+    font-weight: 600;
+    color: #111827;
+  }
+
+  .order-summary .totals .refunded dt,
+  .order-summary .totals .refunded dd {
+    color: #92400e;
+  }
+
+  @media (max-width: 640px) {
+    .order-summary {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .order-summary .totals {
+      border-left: none;
+      border-top: 1px solid #e5e7eb;
+    }
+  }
+
+  /* The reason takes what its longest option needs; the details get the
+     rest of the row. */
+  .field-row.reason-row {
+    grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  }
+
+  @media (max-width: 640px) {
+    .field-row.reason-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .field label .optional,
+  .email-note-head label .optional,
+  .section-head h4 .optional {
+    font-weight: 400;
+    color: #6b7280;
+  }
+
+  /* Who reads a field: said next to its title, in words and in colour, so
+     a note meant for the office is never typed where the customer reads
+     it. */
+  .audience {
+    margin-left: 0.5rem;
+    padding: 0.0625rem 0.4375rem 0.0625rem 0.3125rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+    vertical-align: 0.0625rem;
+    border-radius: 0.25rem;
+  }
+
+  .audience svg {
+    width: 0.75rem;
+    height: 0.75rem;
+    flex-shrink: 0;
+  }
+
+  /* The internal fields, boxed like the email card but in plain grey: the
+     same weight as a section, without the colour that says a customer
+     reads it. */
+  .reason-card {
+    margin: 0;
+    padding: 0.875rem 1rem 1rem;
+    background-color: #f9fafb;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+  }
+
+  .reason-card .field {
+    margin: 0;
+  }
+
+  .audience.internal {
+    color: #4b5563;
+    background-color: #f3f4f6;
+    border: 1px solid #e5e7eb;
+  }
+
+  .audience.customer {
+    color: #1e3a8a;
+    background-color: #eff6ff;
+    border: 1px solid #bfdbfe;
+  }
+
+  /* One line until there is more to say. */
+  textarea.grows {
+    /* The same height as the select beside it while it is one line. */
+    min-height: 0;
+    padding-top: 0.40625rem;
+    padding-bottom: 0.40625rem;
+    resize: none;
+    overflow: hidden;
+  }
+
+  /* The admin's own words to the customer, as a part of the email: under
+     its subject, above the preview they show up in. */
+  .email-note {
+    padding: 0.875rem 1rem 1rem;
+    background-color: #f8faff;
+    border-top: 1px solid #e5e7eb;
+  }
+
+  .email-note-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.375rem 0.75rem;
+  }
+
+  .email-note-head label {
+    margin: 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #111827;
+  }
+
+  .email-note-head .audience {
+    margin-left: 0;
+  }
+
+  .email-note-about {
+    margin: 0.25rem 0 0.625rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: #4b5563;
+  }
+
+  .email-note-count {
+    margin: 0.375rem 0 0;
+    font-size: 0.75rem;
+    color: #6b7280;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* What the cancel box applies to, an item a row: which one, how many,
+     and what its status turns into. */
+  .cancel-list {
+    margin: 0.625rem 0 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.375rem;
+    overflow: hidden;
+  }
+
+  .cancel-list li {
+    padding: 0.5rem 0.75rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    background-color: #fff;
+  }
+
+  .cancel-list li + li {
+    border-top: 1px solid #e5e7eb;
+  }
+
+  .cancel-list .item-name {
+    display: block;
+    font-weight: 500;
+    color: #111827;
+  }
+
+  .cancel-list .sub {
+    display: block;
+    font-size: 0.75rem;
+    color: #6b7280;
+  }
+
+  .cancel-list .cancel-qty {
+    color: #374151;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cancel-list .cancel-change {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  .cancel-list .cancel-change svg {
+    width: 0.875rem;
+    height: 0.875rem;
+    color: #9ca3af;
+  }
+
+  /* An item that is coming back but will still be made: said in the amber
+     of a caution, where "Canceled" would have been. */
+  .cancel-list .cancel-stays {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #92400e;
+    white-space: nowrap;
+  }
+
+  /* A caution that belongs to the choice above it, inside the same row of
+     the panel. */
+  .inline-caution {
+    margin: 0.625rem 0 0;
+    padding: 0.5rem 0.75rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: #92400e;
+    background-color: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 0.375rem;
+  }
+
+  .inline-caution strong {
+    color: #78350f;
+  }
+
+  .inline-caution svg {
+    margin-top: 0.125rem;
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+    color: #d97706;
+  }
+
+  @media (max-width: 640px) {
+    .cancel-list li {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .cancel-list .cancel-change {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* What a column of the table above does, for the one that changes
+     something outside the order. */
+  .table-hint {
+    margin: 0.5rem 0 0;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: #6b7280;
+  }
+
+  .table-hint strong {
+    font-weight: 600;
+    color: #374151;
+  }
+
+  .table-toolbar {
+    margin: 0 0 0.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    font-size: 0.8125rem;
+    color: #6b7280;
+  }
+
+  .table-toolbar .list-actions .link-button:disabled {
+    color: #9ca3af;
+    text-decoration: none;
+    cursor: not-allowed;
+  }
+
+  .table-frame {
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    overflow-x: auto;
+  }
+
   .item-table {
     width: 100%;
     border-collapse: collapse;
     font-size: 0.8125rem;
+    line-height: 1.4;
   }
 
   .item-table th {
-    padding: 0.375rem 0.5rem;
+    padding: 0.5rem 0.75rem;
     text-align: left;
+    vertical-align: middle;
     font-size: 0.6875rem;
     font-weight: 600;
+    line-height: 1.3;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: #6b7280;
-    border-bottom: 1px solid #e5e7eb;
+    background-color: #f9fafb;
+    border-bottom: 1px solid #d1d5db;
   }
 
   .item-table td {
-    padding: 0.5rem;
+    padding: 0.625rem 0.75rem;
     color: #111827;
-    border-bottom: 1px solid #f3f4f6;
+    border-bottom: 1px solid #e5e7eb;
     vertical-align: middle;
   }
 
-  .item-table td.num,
-  .item-table th.num {
-    text-align: right;
+  .item-table tbody tr:last-child td {
+    border-bottom: none;
   }
 
-  .item-table input[type='number'] {
-    width: 4.5rem;
-    padding: 0.25rem 0.5rem;
+  /* The number columns take only the room they need, so the item's name
+     gets the rest. */
+  .item-table td.num,
+  .item-table th.num {
+    width: 1%;
+    text-align: center;
+  }
+
+  .item-table .item-name {
+    font-weight: 500;
   }
 
   .item-table .sub {
     display: block;
+    margin-top: 0.125rem;
     font-size: 0.75rem;
     color: #6b7280;
+  }
+
+  .item-table td.money,
+  .item-table th.money {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A note about one item runs the width of the table under that item's
+     row, as part of it: no line between the two. */
+  .item-table tr.has-note td {
+    padding-bottom: 0.5rem;
+    border-bottom: none;
+  }
+
+  .item-table tr.item-note td {
+    padding-top: 0;
+  }
+
+  .item-caution {
+    padding: 0.4375rem 0.625rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: #92400e;
+    background-color: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 0.3125rem;
+  }
+
+  .item-caution svg {
+    margin-top: 0.0625rem;
+    width: 0.9375rem;
+    height: 0.9375rem;
+    flex-shrink: 0;
+    color: #d97706;
+  }
+
+  .item-table .quiet {
+    color: #9ca3af;
+  }
+
+  /* Minus, the quantity, plus. The number can still be typed, for a large
+     quantity. */
+  .stepper {
+    display: inline-flex;
+    align-items: stretch;
+    background-color: #fff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    overflow: hidden;
+  }
+
+  .stepper:focus-within {
+    border-color: #1c44b9;
+    box-shadow: 0 0 0 1px #1c44b9;
+  }
+
+  .stepper button {
+    padding: 0;
+    width: 1.875rem;
+    height: 1.875rem;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    color: #374151;
+    background-color: #f9fafb;
+    border: none;
+    cursor: pointer;
+  }
+
+  .stepper button:hover:not(:disabled) {
+    color: #111827;
+    background-color: #e5e7eb;
+  }
+
+  .stepper button:disabled {
+    color: #d1d5db;
+    cursor: not-allowed;
+  }
+
+  .stepper button:focus {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+
+  .stepper button:focus-visible {
+    box-shadow: inset 0 0 0 2px #1c44b9;
+  }
+
+  .stepper button svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  .stepper input[type='text'] {
+    padding: 0;
+    width: 2.5rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    border: none;
+    border-left: 1px solid #e5e7eb;
+    border-right: 1px solid #e5e7eb;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .stepper input[type='text']:focus {
+    border-color: #e5e7eb;
+    box-shadow: none;
+  }
+
+  /* The answer of the refund section, as one panel: the amounts on top,
+     then the choice, the working and any notice as rows of the same box.
+     The amounts show as dashes before there is anything to work out, so
+     the section does not jump once there is. */
+  .refund-panel {
+    background-color: #fff;
+    border: 1px solid #d1d5db;
+    border-radius: 0.375rem;
+    overflow: hidden;
+  }
+
+  .refund-panel > * + * {
+    border-top: 1px solid #e5e7eb;
+  }
+
+  .refund-panel .amounts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  }
+
+  .refund-panel .amount {
+    padding: 0.875rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  .refund-panel .amount + .amount {
+    border-left: 1px solid #e5e7eb;
+  }
+
+  .amount-label {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #6b7280;
+  }
+
+  .amount-value {
+    font-size: 1.375rem;
+    font-weight: 600;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    color: #111827;
+  }
+
+  .amount.empty .amount-value {
+    color: #9ca3af;
+  }
+
+  /* Money that is going back reads as the answer: tinted. Green, the
+     dashboard's colour for something done, is for what happens the moment
+     the refund is recorded. */
+  .refund-panel .amount.has-value {
+    background-color: #f0fdf4;
+  }
+
+  .amount.has-value .amount-label,
+  .amount.has-value .amount-sub {
+    color: #15803d;
+  }
+
+  .amount.has-value .amount-value {
+    color: #166534;
+  }
+
+  /* Card money is not back with the customer when the refund is recorded:
+     someone still has to refund it in Stripe. So it wears the amber the
+     order shows for "Stripe refund due", and turns green there once that
+     is done. */
+  .refund-panel .amount.has-value.due {
+    background-color: #fffbeb;
+  }
+
+  .amount.has-value.due .amount-label,
+  .amount.has-value.due .amount-sub {
+    color: #92400e;
+  }
+
+  .amount.has-value.due .amount-value {
+    color: #78350f;
+  }
+
+  .amount-sub {
+    font-size: 0.75rem;
+    color: #6b7280;
+  }
+
+  .panel-row {
+    padding: 0.75rem 1rem 1rem;
+  }
+
+  .panel-row .field {
+    margin: 0;
+  }
+
+  .panel-rows {
+    padding: 0.625rem 1rem;
+    font-size: 0.8125rem;
+    color: #111827;
+    background-color: #f9fafb;
+  }
+
+  .panel-rows .row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.1875rem 0;
+  }
+
+  .panel-rows .muted {
+    color: #6b7280;
+  }
+
+  .panel-rows .row span:last-child {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The lines above add up to this one. */
+  .panel-rows .row.sum {
+    margin-top: 0.5rem;
+    padding-top: 0.5625rem;
+    font-weight: 600;
+    border-top: 1px solid #d1d5db;
+  }
+
+  /* The card's own tally, set a little apart from the sum above it. */
+  .panel-rows .row.gap {
+    margin-top: 0.625rem;
+  }
+
+  .panel-note {
+    margin: 0;
+    padding: 0.6875rem 1rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: #6b7280;
+    background-color: #f9fafb;
+  }
+
+  .panel-note.error {
+    color: #b91c1c;
+    background-color: #fef2f2;
+  }
+
+  .panel-note.warn {
+    color: #92400e;
+    background-color: #fffbeb;
+  }
+
+  .panel-note svg {
+    margin-top: 0.0625rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    flex-shrink: 0;
+    color: #d97706;
+  }
+
+  .panel-note strong {
+    color: #78350f;
+  }
+
+  @media (max-width: 640px) {
+    .refund-panel .amount + .amount {
+      border-left: none;
+      border-top: 1px solid #e5e7eb;
+    }
+  }
+
+  .callout {
+    margin: 1rem 0 0;
+    padding: 0.75rem 0.875rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: #92400e;
+    background-color: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 0.375rem;
+  }
+
+  .callout svg {
+    margin-top: 0.0625rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    flex-shrink: 0;
+    color: #d97706;
+  }
+
+  .callout strong {
+    color: #78350f;
+  }
+
+  .callout a {
+    font-weight: 600;
+    text-decoration: underline;
+    white-space: nowrap;
+  }
+
+  /* What a recorded refund or cancel did: one row for each thing the form
+     said confirming would do, in the same order and under the same names,
+     with how it went. Amber is left for the admin to do by hand, red was
+     meant to happen and did not, green happened, grey did not apply. */
+  h3:focus {
+    outline: none;
+  }
+
+  /* Each sentence heads the rows under it, so it sits close to them and
+     well clear of what is above. */
+  .result-summary {
+    margin: 1.375rem 0 0.625rem;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: #111827;
+  }
+
+  .result-list {
+    margin: 0 0 1.5rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.5rem;
+    overflow: hidden;
+  }
+
+  .result-row {
+    padding: 0.75rem 1rem;
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    gap: 0.25rem 1rem;
+    border-top: 1px solid #e5e7eb;
+  }
+
+  .result-row:first-child {
+    border-top: none;
+  }
+
+  .result-row dt {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: #4b5563;
+  }
+
+  .result-row dt svg {
+    margin-top: 0.0625rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    flex-shrink: 0;
+    color: #9ca3af;
+  }
+
+  .result-row dd {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.125rem;
+  }
+
+  .result-value {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    color: #111827;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .result-detail {
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: #4b5563;
+  }
+
+  .result-note {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: #92400e;
+  }
+
+  .result-row.done dt svg {
+    color: #059669;
+  }
+
+  .result-row.none .result-value {
+    font-weight: 500;
+    color: #6b7280;
+  }
+
+  .result-row.due {
+    background-color: #fffbeb;
+  }
+
+  .result-row.due dt {
+    color: #92400e;
+  }
+
+  .result-row.due dt svg {
+    color: #d97706;
+  }
+
+  /* The same amber fill as the amount under "When you confirm" and as
+     "Stripe refund due" on the order. */
+  .result-row.due .result-value {
+    margin: 0 0 0.125rem;
+    padding: 0 0.375rem;
+    color: #78350f;
+    background-color: #fde9a8;
+    border-radius: 0.25rem;
+  }
+
+  .result-row.due .result-detail {
+    color: #92400e;
+  }
+
+  .result-row.failed {
+    background-color: #fef2f2;
+  }
+
+  .result-row.failed dt,
+  .result-row.failed .result-detail {
+    color: #991b1b;
+  }
+
+  .result-row.failed dt svg {
+    color: #dc2626;
+  }
+
+  .result-row.failed .result-value {
+    color: #b91c1c;
+  }
+
+  @media (max-width: 640px) {
+    .result-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  /* With nothing to say beside them, the buttons still sit on the right. */
+  .form-footer .buttons:only-child {
+    margin-left: auto;
+  }
+
+  /* What is done about a row sits in the row: for the card, the link to
+     Stripe and the button that records the refund as made there. */
+  .result-actions {
+    margin-top: 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .result-open,
+  .result-mark {
+    padding: 0.4375rem 0.625rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    border-radius: 0.375rem;
+    cursor: pointer;
+  }
+
+  .result-open {
+    color: #78350f;
+    text-decoration: none;
+    background-color: #fff;
+    border-color: #f3d38a;
+  }
+
+  .result-open:hover {
+    border-color: #d9a441;
+  }
+
+  .result-open svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  .result-mark {
+    color: #fff;
+    background-color: #92400e;
+  }
+
+  .result-mark:hover:not(:disabled) {
+    background-color: #78350f;
+  }
+
+  .result-mark:disabled,
+  .result-undo:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .result-open:focus-visible,
+  .result-mark:focus-visible,
+  .result-undo:focus-visible {
+    outline: 2px solid #92400e;
+    outline-offset: 2px;
+  }
+
+  /* Takes back "Mark refunded in Stripe". */
+  .result-undo {
+    padding: 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #374151;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+
+  .result-undo:hover:not(:disabled) {
+    color: #111827;
+  }
+
+  .result-error {
+    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: #b91c1c;
+  }
+
+  /* The order the result is about, in the form's own summary box: who and
+     which order on the left, where its money stands now on the right. */
+  .order-summary.result-order {
+    margin: 0.5rem 0 0;
+  }
+
+  .result-order .totals dt .sub {
+    display: block;
+    font-size: 0.75rem;
   }
 `;
 

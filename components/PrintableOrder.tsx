@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import { format } from 'date-fns';
 import { Order, Store } from '../interfaces';
 import { formatPhoneNumber, formatToMoney } from '../utils';
-import { orderAdjustments } from '../utils/memberBenefit';
+import { orderAdjustments, splitAdjustments } from '../utils/memberBenefit';
 
 type Props = {
   order?: Order;
@@ -96,17 +96,19 @@ export default function PrintableOrder({ order, store }: Props) {
                     {formatToMoney(order.summary.subtotal, true)}
                   </div>
                 </div>
-                {orderAdjustments(order).map((adjustment, i) => (
-                  <div key={i} className="item">
-                    <div className="label">
-                      {adjustment.label}
-                      {adjustment.units ? ` (${adjustment.units} free)` : ''}
+                {splitAdjustments(orderAdjustments(order)).priceCuts.map(
+                  (adjustment, i) => (
+                    <div key={i} className="item">
+                      <div className="label">
+                        {adjustment.label}
+                        {adjustment.units ? ` (${adjustment.units} free)` : ''}
+                      </div>
+                      <div className="value">
+                        -{formatToMoney(-adjustment.amount, true)}
+                      </div>
                     </div>
-                    <div className="value">
-                      -{formatToMoney(-adjustment.amount, true)}
-                    </div>
-                  </div>
-                ))}
+                  )
+                )}
                 <div className="item">
                   <div className="label">Sales Tax</div>
                   <div className="value">
@@ -119,6 +121,19 @@ export default function PrintableOrder({ order, store }: Props) {
                     {formatToMoney(order.summary.shipping, true)}
                   </div>
                 </div>
+                {splitAdjustments(orderAdjustments(order)).payments.map(
+                  (adjustment, i) => (
+                    <div key={`payment-${i}`} className="item">
+                      <div className="label">
+                        {adjustment.label}
+                        {adjustment.units ? ` (${adjustment.units} free)` : ''}
+                      </div>
+                      <div className="value">
+                        -{formatToMoney(-adjustment.amount, true)}
+                      </div>
+                    </div>
+                  )
+                )}
                 <div className="item total">
                   <div className="label">Total</div>
                   <div className="value">
@@ -467,7 +482,22 @@ const PrintableOrderStyles = styled.div`
   }
 
   .order-summary {
-    width: 220px;
+    /* As wide as its longest row needs, so a long benefit name ("Sheboygan
+       Lutheran Staff Credit") stays on one line. An order without one prints
+       at the 220px it always did; a name too long for 400px wraps. */
+    width: max-content;
+    min-width: 220px;
+    max-width: 400px;
+
+    .label {
+      width: auto;
+      flex: 1;
+      padding-right: 16px;
+    }
+
+    .value {
+      white-space: nowrap;
+    }
 
     .item {
       margin: 0 0 3px;

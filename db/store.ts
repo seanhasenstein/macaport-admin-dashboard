@@ -9,6 +9,7 @@ import {
   StoresTableStore,
 } from '../interfaces';
 import { createId } from '../utils';
+import { STILL_TO_FULFILL } from '../utils/refund';
 
 interface StoreWithId extends Omit<Store, '_id'> {
   _id: ObjectId;
@@ -53,6 +54,77 @@ export async function getStores(db: Db) {
 const FAR_FUTURE = new Date('9999-01-01T00:00:00Z');
 const SETTLED_ORDER_STATUSES = ['Shipped', 'Canceled'];
 
+// A refund someone still has to finish. Must match refundToFinish in
+// utils/store.ts, which the store page counts with:
+//   - the card is owed more than has been marked refunded in Stripe
+//   - a refund email is failed or still pending
+//   - an item paid back in full is still queued to be made and sent
+// The item check only runs on orders that have returned items at all
+// ($and stops at the first false), so it costs nothing on the rest.
+const REFUND_TO_FINISH = {
+  $or: [
+    {
+      $gt: [
+        {
+          $subtract: [
+            { $ifNull: ['$$o.refund.card', 0] },
+            { $ifNull: ['$$o.refund.stripeRefunded', 0] },
+          ],
+        },
+        0,
+      ],
+    },
+    {
+      $anyElementTrue: {
+        $map: {
+          input: { $ifNull: ['$$o.refund.emails', []] },
+          as: 'e',
+          in: { $in: ['$$e.status', ['failed', 'pending']] },
+        },
+      },
+    },
+    {
+      $and: [
+        { $gt: [{ $size: { $ifNull: ['$$o.refund.returnedItems', []] } }, 0] },
+        {
+          $anyElementTrue: {
+            $map: {
+              input: { $ifNull: ['$$o.items', []] },
+              as: 'i',
+              in: {
+                $and: [
+                  { $in: ['$$i.status.current', STILL_TO_FULFILL] },
+                  { $gt: ['$$i.quantity', 0] },
+                  {
+                    $gte: [
+                      {
+                        $sum: {
+                          $map: {
+                            input: {
+                              $filter: {
+                                input: '$$o.refund.returnedItems',
+                                as: 'r',
+                                cond: { $eq: ['$$r.id', '$$i.id'] },
+                              },
+                            },
+                            as: 'r',
+                            in: '$$r.quantity',
+                          },
+                        },
+                      },
+                      '$$i.quantity',
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    },
+  ],
+};
+
 function orderCount(cond: Record<string, unknown>) {
   return { $size: { $filter: { input: '$$orders', as: 'o', cond } } };
 }
@@ -92,6 +164,12 @@ function storesTableRowStage() {
           in: orderCount({
             $not: { $in: ['$$o.orderStatus', SETTLED_ORDER_STATUSES] },
           }),
+        },
+      },
+      refundsToFinish: {
+        $let: {
+          vars: { orders: { $ifNull: ['$orders', []] } },
+          in: orderCount(REFUND_TO_FINISH),
         },
       },
       ordersStatusTotals: {
@@ -158,7 +236,8 @@ const stripHelperFieldsStage = {
 
 /**
  * Homepage work queue: open + upcoming stores, plus closed stores that still
- * have an order that is neither Shipped nor Canceled. Ordered closed → open →
+ * have an order that is neither Shipped nor Canceled, or a refund left to
+ * finish. Ordered closed → open →
  * upcoming; closed and open by closeDate ascending (no closeDate sorts last),
  * upcoming by openDate ascending.
  */
@@ -171,6 +250,9 @@ export async function getHomepageStores(db: Db, now = new Date()) {
         $or: [
           { _status: { $in: ['open', 'upcoming'] } },
           { _outstanding: { $gt: 0 } },
+          // A closed store whose orders have all shipped or been canceled
+          // still belongs here while a refund on one of them is unfinished.
+          { refundsToFinish: { $gt: 0 } },
         ],
       },
     },

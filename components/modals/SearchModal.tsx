@@ -108,7 +108,9 @@ export default function SearchModal({ isOpen, closeModal }: Props) {
       setLoading(true);
       try {
         const response = await fetch(
-          `/api/search/${selectedOption}?searchTerm=${term}`
+          // Encoded, or a "#" typed before an order number ends the query
+          // string and nothing is searched for.
+          `/api/search/${selectedOption}?searchTerm=${encodeURIComponent(term)}`
         );
         const data = await response.json();
         const results = data.results || [];

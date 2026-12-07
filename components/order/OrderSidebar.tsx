@@ -18,7 +18,11 @@ import OrderBenefitPanel from './OrderBenefitPanel';
 import { formatPhoneNumber, formatToMoney } from '../../utils';
 import {
   adjustmentKindLabel,
+  cardRefunded,
+  stripeRefundDue,
+  cardCharged,
   orderAdjustments,
+  splitAdjustments,
 } from '../../utils/memberBenefit';
 
 import { Order, Store } from '../../interfaces';
@@ -38,10 +42,20 @@ type Props = {
       'unfulfilled' | 'personalization' | 'filtered' | 'single' | undefined
     >
   >;
-  showCancelOrderModal: boolean;
-  setShowCancelOrderModal: React.Dispatch<React.SetStateAction<boolean>>;
   openTriggerStoreShipmentModal: () => void;
 };
+
+// Whether a key press landed somewhere that uses the arrow keys itself: a
+// text field, a list of options, or anything inside a dialog.
+function isEditable(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target.closest(
+      'input, textarea, select, [role="radiogroup"], [role="menu"], [role="listbox"], [role="dialog"]'
+    ) !== null
+  );
+}
 
 export default function OrderSidebar({
   closeSidebar,
@@ -54,42 +68,57 @@ export default function OrderSidebar({
   updateSelectedOrder,
   store,
   setPrintOption,
-  showCancelOrderModal,
-  setShowCancelOrderModal,
   openTriggerStoreShipmentModal,
 }: Props) {
   const mainContentRef = React.useRef<HTMLDivElement>(null);
-  const [showRefundModal, setShowRefundModal] = React.useState(false);
+  // The refund modal belongs to the order it was opened on. Held by that
+  // order's id, so if the selected order ever changes underneath it (the
+  // browser's back button, say) the modal closes instead of carrying what
+  // was typed over to a different order.
+  const [refundFor, setRefundFor] = React.useState<{
+    orderId: string;
+    // Opened from "Cancel order": everything not yet shipped is set to
+    // come back and be canceled.
+    // 'cancelRefunded' starts with nothing selected: it is for taking off
+    // the order what an earlier refund already paid back.
+    preset?: 'cancel' | 'cancelRefunded';
+  } | null>(null);
+  const selectedOrderId = selectedOrder?.orderId;
+  const showRefundModal =
+    refundFor !== null && refundFor.orderId === selectedOrderId;
+  React.useEffect(() => {
+    if (refundFor !== null && refundFor.orderId !== selectedOrderId) {
+      setRefundFor(null);
+    }
+  }, [refundFor, selectedOrderId]);
 
   const session = useSession();
   const userId = session?.data?.user.id;
 
+  // The left and right arrows step through the orders. Not while a modal is
+  // open over the order, and not while someone is typing or moving through
+  // a field, where the arrows belong to the field.
+  const modalOpen = showRefundModal;
   // TODO: move this to a custom hook
   React.useEffect(() => {
-    if (isOpen) {
-      const handleLeftKeydown = (e: KeyboardEvent) => {
-        if (e.key === 'ArrowLeft' && prevOrderId) {
-          updateSelectedOrder(prevOrderId);
-          mainContentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-        }
+    if (isOpen && !modalOpen) {
+      const handleArrowKeydown = (e: KeyboardEvent) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.shiftKey || isEditable(e.target)) return;
+        const orderId = e.key === 'ArrowLeft' ? prevOrderId : nextOrderId;
+        if (!orderId) return;
+        updateSelectedOrder(orderId);
+        mainContentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       };
 
-      const handleRightKeydown = (e: KeyboardEvent) => {
-        if (e.key === 'ArrowRight' && nextOrderId) {
-          updateSelectedOrder(nextOrderId);
-          mainContentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-      };
-
-      document.addEventListener('keydown', handleLeftKeydown);
-      document.addEventListener('keydown', handleRightKeydown);
+      document.addEventListener('keydown', handleArrowKeydown);
 
       return () => {
-        document.removeEventListener('keydown', handleLeftKeydown);
-        document.removeEventListener('keydown', handleRightKeydown);
+        document.removeEventListener('keydown', handleArrowKeydown);
       };
     }
-  }, [isOpen, nextOrderId, prevOrderId, updateSelectedOrder]);
+  }, [isOpen, modalOpen, nextOrderId, prevOrderId, updateSelectedOrder]);
 
   React.useEffect(() => {
     if (isOpen) {
@@ -113,10 +142,35 @@ export default function OrderSidebar({
     orderStatus,
   } = selectedOrder;
   const { email, firstName, lastName, phone } = customer;
-  const { subtotal, salesTax, shipping, total, stripeFee } = summary;
+  const { subtotal, salesTax, shipping, stripeFee } = summary;
+  // What the order brought in once refunds are taken off. Stripe keeps its
+  // fee when a payment is refunded, so a fully refunded order nets a loss
+  // of that fee. A refund counts from when it is recorded, since it is owed
+  // from then; the refund panel says whether it has been made in Stripe.
+  const refundedToCard = cardRefunded(selectedOrder);
+  // Said beside the order's status, since the refund panel can be below
+  // the fold: amber while the card is still owed money in Stripe, green
+  // once nothing is left to do.
+  const refundDue = stripeRefundDue(selectedOrder);
+  const refundRecorded =
+    (selectedOrder.refund?.card ?? 0) > 0 ||
+    (selectedOrder.refund?.creditRestored ?? 0) > 0;
+  const refundPill = !refundRecorded
+    ? null
+    : refundDue > 0
+    ? { tone: 'due', label: 'Stripe refund due' }
+    : selectedOrder.refund?.status === 'Full'
+    ? { tone: 'done', label: 'Fully refunded' }
+    : { tone: 'done', label: 'Partly refunded' };
+  // The same as the order's total, except on an order the old cancel
+  // zeroed, where it is what was charged before that.
+  const charged = cardCharged(selectedOrder);
+  const net = charged - refundedToCard - stripeFee;
 
   // Read through the helper so legacy orders render the same rows.
-  const adjustments = orderAdjustments(selectedOrder);
+  const { priceCuts, payments } = splitAdjustments(
+    orderAdjustments(selectedOrder)
+  );
 
   const renderShippingAddressLabel = () => {
     if (shippingMethod === 'Direct') {
@@ -162,8 +216,8 @@ export default function OrderSidebar({
       <OrderSidebarStyles>
         <Sidebar
           {...{ isOpen, closeSidebar }}
-          disableOutsideClick={showCancelOrderModal || showRefundModal}
-          disableEscapeKeydown={showCancelOrderModal || showRefundModal}
+          disableOutsideClick={showRefundModal}
+          disableEscapeKeydown={showRefundModal}
           customHeader={
             <div className="custom-header">
               <div className="customer-details">
@@ -194,6 +248,25 @@ export default function OrderSidebar({
                         }}
                       />
                     </div>
+                    {refundPill && (
+                      <div className="order-status">
+                        <button
+                          type="button"
+                          className={`refund-pill ${refundPill.tone}`}
+                          title="Show the refund"
+                          onClick={() =>
+                            document
+                              .getElementById('order-refund-panel')
+                              ?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'start',
+                              })
+                          }
+                        >
+                          {refundPill.label}
+                        </button>
+                      </div>
+                    )}
                     <p className="date">
                       {format(new Date(createdAt), "P 'at' h:mmaaa")}
                     </p>
@@ -205,10 +278,11 @@ export default function OrderSidebar({
                     stripeId,
                     order: selectedOrder,
                     setPrintOption,
-                    setShowCancelOrderModal,
+                    openCancelOrder: () =>
+                      setRefundFor({ orderId, preset: 'cancel' }),
                     store,
                     openTriggerStoreShipmentModal,
-                    openRefundModal: () => setShowRefundModal(true),
+                    openRefundModal: () => setRefundFor({ orderId }),
                   }}
                 />
               </div>
@@ -230,7 +304,12 @@ export default function OrderSidebar({
             </div>
           }
         >
-          <div ref={mainContentRef} className="main-order-content">
+          <div
+            ref={mainContentRef}
+            className={`main-order-content${
+              refundPill ? ' with-refund-pill' : ''
+            }`}
+          >
             <div className="order-details">
               <div className="details">
                 <OrderDetailItem label="Store:" value={store.name} />
@@ -263,7 +342,7 @@ export default function OrderSidebar({
                   customLabelClass="summary-label"
                   customValueClass="summary-value"
                 />
-                {adjustments.map((adjustment, i) => (
+                {priceCuts.map((adjustment, i) => (
                   <OrderDetailItem
                     key={i}
                     label={`${adjustmentKindLabel(adjustment.kind)}${
@@ -289,13 +368,34 @@ export default function OrderSidebar({
                   customLabelClass="summary-label"
                   customValueClass="summary-value"
                 />
+                {payments.map((adjustment, i) => (
+                  <OrderDetailItem
+                    key={`payment-${i}`}
+                    label={`${adjustmentKindLabel(adjustment.kind)}${
+                      adjustment.units ? ` (${adjustment.units} free)` : ''
+                    }:`}
+                    value={`-${formatToMoney(-adjustment.amount, true)}`}
+                    customClass="summary-item"
+                    customLabelClass="summary-label"
+                    customValueClass="summary-value"
+                  />
+                ))}
                 <OrderDetailItem
                   label="Total:"
-                  value={formatToMoney(total, true)}
+                  value={formatToMoney(charged, true)}
                   customClass="summary-item"
                   customLabelClass="summary-label"
                   customValueClass="summary-value"
                 />
+                {refundedToCard > 0 && (
+                  <OrderDetailItem
+                    label="Refunded:"
+                    value={`-${formatToMoney(refundedToCard, true)}`}
+                    customClass="summary-item"
+                    customLabelClass="summary-label"
+                    customValueClass="summary-value"
+                  />
+                )}
                 <OrderDetailItem
                   label="Stripe fee:"
                   value={formatToMoney(stripeFee, true)}
@@ -305,7 +405,10 @@ export default function OrderSidebar({
                 />
                 <OrderDetailItem
                   label="Net:"
-                  value={formatToMoney(total - stripeFee, true)}
+                  value={`${net < 0 ? '-' : ''}${formatToMoney(
+                    Math.abs(net),
+                    true
+                  )}`}
                   customClass="summary-item"
                   customLabelClass="summary-label"
                   customValueClass="summary-value"
@@ -313,7 +416,13 @@ export default function OrderSidebar({
               </div>
             </div>
             <OrderBenefitPanel order={selectedOrder} store={store} />
-            <OrderRefundPanel order={selectedOrder} store={store} />
+            <OrderRefundPanel
+              order={selectedOrder}
+              store={store}
+              onCancelQueued={() =>
+                setRefundFor({ orderId, preset: 'cancelRefunded' })
+              }
+            />
             <div className="order-items">
               <p className="order-items-label">
                 <span>Order items</span>
@@ -384,7 +493,8 @@ export default function OrderSidebar({
         <RefundModal
           order={selectedOrder}
           store={store}
-          closeModal={() => setShowRefundModal(false)}
+          preset={refundFor?.preset}
+          closeModal={() => setRefundFor(null)}
         />
       )}
       <PrintableOrder
@@ -542,6 +652,33 @@ const OrderSidebarStyles = styled.div`
         text-align: center;
       }
     }
+    .refund-pill {
+      margin-top: 0.3125rem;
+      padding: 0.28125rem 0.875rem;
+      min-width: 10.5rem;
+      font-size: 0.6875rem;
+      font-weight: 700;
+      line-height: 1.5;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      text-align: center;
+      border-radius: 0.25rem;
+      cursor: pointer;
+      &.due {
+        color: #92400e;
+        background-color: #fde9a8;
+        border: 1px solid #f1c869;
+      }
+      &.done {
+        color: #065f46;
+        background-color: #c6f1d6;
+        border: 1px solid #93dbb1;
+      }
+      &:focus-visible {
+        outline: 2px solid #1c5eb9;
+        outline-offset: 2px;
+      }
+    }
     .order-menu-section {
       display: flex;
       justify-content: flex-end;
@@ -554,6 +691,10 @@ const OrderSidebarStyles = styled.div`
     top: 13.75rem;
     bottom: 0.375rem;
     width: 100%;
+    /* The header is one pill taller when the order has a refund. */
+    &.with-refund-pill {
+      top: 15.78125rem;
+    }
   }
   .order-details {
     padding: 2rem 2.5rem 0;

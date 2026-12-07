@@ -30,7 +30,6 @@ import CSVDownloadModal from '../../../components/store/CSVDownloadModal';
 import PrintableOrder from '../../../components/PrintableOrder';
 import DeleteStoreModal from '../../../components/store/DeleteStoreModal';
 import TableLoadingSpinner from '../../../components/TableLoadingSpinner';
-import CancelOrderModal from '../../../components/modals/CancelOrderModal';
 import TriggerShipmentModal from '../../../components/store/TriggerShipmentModal';
 
 export default function Store() {
@@ -75,7 +74,6 @@ export default function Store() {
   const [selectedOrder, setSelectedOrder] = React.useState<Order | undefined>(
     undefined
   );
-  const [showCancelOrderModal, setShowCancelOrderModal] = React.useState(false);
   const [showTriggerShipmentModal, setShowTriggerShipmentModal] =
     React.useState(false);
   const [selectedView, setSelectedView] = React.useState<OrderView | undefined>(
@@ -256,8 +254,6 @@ export default function Store() {
                     setSelectedOrder,
                     setPrintOption,
                     setFilteredOrdersForPrint,
-                    showCancelOrderModal,
-                    setShowCancelOrderModal,
                     openTriggerStoreShipmentModal: () =>
                       setShowTriggerShipmentModal(true),
                     openCSVModal: () => setShowCSVModal(true),
@@ -295,14 +291,6 @@ export default function Store() {
           heading="Product successfully deleted"
           callbackUrl={`/stores/${router.query.id}`}
         />
-        {storeQuery.data && selectedOrder && showCancelOrderModal && (
-          <CancelOrderModal
-            store={storeQuery.data}
-            order={selectedOrder}
-            isOpen={showCancelOrderModal}
-            closeModal={() => setShowCancelOrderModal(false)}
-          />
-        )}
       </StoreStyles>
 
       {storeQuery.data && showTriggerShipmentModal && (
