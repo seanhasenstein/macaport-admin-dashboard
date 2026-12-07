@@ -1113,17 +1113,6 @@ export const ModalStyles = styled.div`
     text-decoration: underline;
   }
 
-  .modal-sub {
-    margin: -0.375rem 0 0.5rem;
-    font-size: 0.8125rem;
-    color: #6b7280;
-  }
-
-  .modal-sub .status-pill {
-    margin-left: 0.5rem;
-    vertical-align: 0.0625rem;
-  }
-
   /* Small capitals in the colours the order sidebar uses for each status. */
   .status-pill,
   .item-status {
@@ -1166,14 +1155,17 @@ export const ModalStyles = styled.div`
     border-color: #95e8ca;
   }
 
-  .item-status {
-    margin-left: 0.5rem;
+  /* The gap before an item's status is a space, not a margin: when the
+     status wraps onto its own line the space goes, and the status starts
+     at the left edge with the lines above it. */
+  .status-gap {
+    word-spacing: 0.25rem;
   }
 
   /* The order at a glance: who and when on the left, the money on the
      right, so the refund below can be read against what was charged. */
   .order-summary {
-    margin: 0.25rem 0 1rem;
+    margin: 0.5rem 0 1rem;
     display: grid;
     /* The money takes the room its longest label needs, up to under half,
        so a label like "Already refunded to card" stays on one line. The
@@ -1452,10 +1444,6 @@ export const ModalStyles = styled.div`
     width: 0.875rem;
     height: 0.875rem;
     color: #9ca3af;
-  }
-
-  .cancel-list .item-status {
-    margin-left: 0;
   }
 
   /* An item that is coming back but will still be made: said in the amber
