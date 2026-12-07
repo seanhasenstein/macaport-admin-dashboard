@@ -20,7 +20,11 @@ import { Order, OrderItem, Store } from '../../interfaces';
 import useOutsideClick from '../../hooks/useOutsideClick';
 import useEscapeKeydownClose from '../../hooks/useEscapeKeydownClose';
 import { useBenefitQuery } from '../../hooks/useBenefitQuery';
-import { useRefundMutation } from '../../hooks/useRefundMutation';
+import {
+  useMarkStripeRefunded,
+  useRefundMutation,
+  useUndoStripeRefunded,
+} from '../../hooks/useRefundMutation';
 import { fetchShippingData } from '../../queries/fetchShippingData';
 import { formatPhoneNumber, formatToMoney } from '../../utils';
 import {
@@ -53,8 +57,15 @@ import {
   orderAdjustments,
   splitAdjustments,
   parseDollars,
+  stripeRefundDue,
 } from '../../utils/memberBenefit';
-import { RefundDone, refundResult, ResultTone } from '../../utils/refundResult';
+import {
+  RefundDone,
+  RefundResult,
+  refundResult,
+  ResultRow,
+  ResultTone,
+} from '../../utils/refundResult';
 import { ModalStyles, ModalSpinner } from '../modals/modalStyles';
 
 type Props = {
@@ -69,6 +80,10 @@ type Props = {
 };
 
 // One icon for each way a part of a refund can have gone.
+// Left for the admin to do by hand, or meant to happen and did not.
+const needsAdmin = (row: ResultRow) =>
+  row.tone === 'due' || row.tone === 'failed';
+
 const RESULT_ICON: Record<ResultTone, typeof CheckCircleIcon> = {
   due: ExclamationTriangleIcon,
   done: CheckCircleIcon,
@@ -181,19 +196,27 @@ export default function RefundModal({
   // On unless the admin would rather tell the customer themselves.
   const [emailCustomer, setEmailCustomer] = React.useState(true);
   const [done, setDone] = React.useState<RefundDone | null>(null);
+  // "Mark refunded in Stripe" was clicked on the result, and not undone.
+  const [stripeMarked, setStripeMarked] = React.useState(false);
 
   // When the result replaces the form, focus goes to its title: the button
-  // that had it is gone, and a screen reader then says what happened.
+  // that had it is gone, and a screen reader then says what happened. The
+  // same when marking or undoing swaps the buttons under it.
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   React.useEffect(() => {
     if (done) titleRef.current?.focus();
-  }, [done]);
+  }, [done, stripeMarked]);
 
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [previewHeight, setPreviewHeight] = React.useState(640);
 
   const refund = useRefundMutation({ order, store });
-  const busy = refund.isLoading;
+  const markStripeRefunded = useMarkStripeRefunded({ order, store });
+  const undoStripeRefunded = useUndoStripeRefunded({ order, store });
+  const marking = markStripeRefunded.isLoading || undoStripeRefunded.isLoading;
+  const markError = (markStripeRefunded.error ||
+    undoStripeRefunded.error) as Error | null;
+  const busy = refund.isLoading || marking;
 
   // A stray click outside must not throw away the picked quantities.
   useOutsideClick(true, closeModal, ref, true);
@@ -432,6 +455,13 @@ export default function RefundModal({
       : [];
 
   const handleConfirm = () => {
+    // As the order stands now, before this refund is added to it.
+    const earlier = {
+      earlierCardDue: stripeRefundDue(order),
+      earlierCard: order.refund?.card ?? 0,
+      earlierRestored: order.refund?.creditRestored ?? 0,
+      earlierRefunds: nextRefundNumber(order) - 1,
+    };
     if (cancelOnly) {
       refund.mutate(
         { mode: 'cancel', reason, note: note.trim() },
@@ -450,6 +480,7 @@ export default function RefundModal({
               toCancel: Math.max(0, toCancel.length - data.canceled),
               askedToCancel: true,
               inventoryInPlay: true,
+              ...earlier,
             }),
         }
       );
@@ -483,6 +514,7 @@ export default function RefundModal({
             toCancel: Math.max(0, toCancel.length - data.canceled),
             askedToCancel: cancelItems,
             inventoryInPlay: input.mode === 'items',
+            ...earlier,
           }),
       }
     );
@@ -643,7 +675,75 @@ export default function RefundModal({
         item.status?.current === 'Canceled'
     );
 
-  const result = done ? refundResult(done, { order, memberName }) : null;
+  const result = done
+    ? refundResult(done, { order, memberName, stripeMarked })
+    : null;
+
+  // One row of the result, with what can be done about it inside it.
+  const resultRow = (row: ResultRow, shown: RefundResult) => {
+    const Icon = RESULT_ICON[row.tone];
+    return (
+      <div key={row.key} className={`result-row ${row.tone}`}>
+        <dt>
+          <Icon aria-hidden="true" />
+          {row.label}
+        </dt>
+        <dd>
+          <span className="result-value">{row.value}</span>
+          {row.detail && <span className="result-detail">{row.detail}</span>}
+          {row.note && <span className="result-note">{row.note}</span>}
+          {row.key === 'card' && shown.cardDue > 0 && (
+            <span className="result-actions">
+              <a
+                className="result-open"
+                href={stripeUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open in Stripe
+                <ArrowTopRightOnSquareIcon aria-hidden="true" />
+              </a>
+              <button
+                type="button"
+                className="result-mark"
+                onClick={() => {
+                  undoStripeRefunded.reset();
+                  markStripeRefunded.mutate(undefined, {
+                    onSuccess: () => setStripeMarked(true),
+                  });
+                }}
+                disabled={marking}
+              >
+                {markStripeRefunded.isLoading
+                  ? 'Saving...'
+                  : 'Mark refunded in Stripe'}
+              </button>
+            </span>
+          )}
+          {row.key === 'card' && stripeMarked && (
+            <button
+              type="button"
+              className="result-undo"
+              onClick={() => {
+                markStripeRefunded.reset();
+                undoStripeRefunded.mutate(undefined, {
+                  onSuccess: () => setStripeMarked(false),
+                });
+              }}
+              disabled={marking}
+            >
+              {undoStripeRefunded.isLoading ? 'Undoing...' : 'Undo'}
+            </button>
+          )}
+          {row.key === 'card' && markError && (
+            <span className="result-error" role="alert">
+              {markError.message}
+            </span>
+          )}
+        </dd>
+      </div>
+    );
+  };
 
   // Rendered on the body: inside the orders table its styles (buttons,
   // table cells) would override the modal's.
@@ -668,15 +768,94 @@ export default function RefundModal({
             ? 'Cancel this order'
             : 'Record a refund'}
         </h3>
-        <p className="modal-sub">
-          Order #{order.orderId}
-          <span className={`status-pill ${order.orderStatus.toLowerCase()}`}>
-            {ORDER_STATUS_LABEL[order.orderStatus] ?? order.orderStatus}
-          </span>
-        </p>
+        {!result && (
+          <p className="modal-sub">
+            Order #{order.orderId}
+            <span className={`status-pill ${order.orderStatus.toLowerCase()}`}>
+              {ORDER_STATUS_LABEL[order.orderStatus] ?? order.orderStatus}
+            </span>
+          </p>
+        )}
 
         {result ? (
           <>
+            <div className="order-summary result-order">
+              <dl className="facts">
+                <div>
+                  <dt>Customer</dt>
+                  <dd>
+                    {`${order.customer.firstName} ${order.customer.lastName}`.trim()}
+                    <span className="sub">{order.customer.email}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Order</dt>
+                  <dd>
+                    #{order.orderId}
+                    {order.createdAt && (
+                      <span className="sub">
+                        Placed{' '}
+                        {format(new Date(order.createdAt), 'MMM d, yyyy')}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <span
+                      className={`status-pill ${order.orderStatus.toLowerCase()}`}
+                    >
+                      {ORDER_STATUS_LABEL[order.orderStatus] ??
+                        order.orderStatus}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <dl className="totals">
+                <div>
+                  <dt>Paid by card</dt>
+                  <dd>{formatToMoney(order.summary.total, true)}</dd>
+                </div>
+                <div>
+                  <dt>
+                    Refunded to card
+                    {result.standing.refunds > 1 && (
+                      <span className="sub">
+                        in {result.standing.refunds} refunds
+                      </span>
+                    )}
+                  </dt>
+                  <dd>{signedMoney(-result.standing.refundedToCard)}</dd>
+                </div>
+                {order.benefit && result.standing.restored > 0 && (
+                  <div>
+                    <dt>
+                      {order.benefit.type === 'credit' ? 'Credit' : 'Benefit'}{' '}
+                      restored
+                    </dt>
+                    <dd>
+                      {restoredPhrase(
+                        order.benefit.type,
+                        result.standing.restored
+                      )}
+                    </dd>
+                  </div>
+                )}
+                <div className="total">
+                  <dt>Card total now</dt>
+                  <dd>
+                    {formatToMoney(
+                      Math.max(
+                        0,
+                        order.summary.total - result.standing.refundedToCard
+                      ),
+                      true
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </div>
             <p
               className={`result-summary${
                 result.attention > 0 ? ' attention' : ''
@@ -685,28 +864,23 @@ export default function RefundModal({
             >
               {result.summary}
             </p>
-            <dl className="result-list">
-              {result.rows.map(row => {
-                const Icon = RESULT_ICON[row.tone];
-                return (
-                  <div key={row.key} className={`result-row ${row.tone}`}>
-                    <dt>
-                      <Icon aria-hidden="true" />
-                      {row.label}
-                    </dt>
-                    <dd>
-                      <span className="result-value">{row.value}</span>
-                      {row.detail && (
-                        <span className="result-detail">{row.detail}</span>
-                      )}
-                      {row.note && (
-                        <span className="result-note">{row.note}</span>
-                      )}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
+            {result.attention > 0 && (
+              <dl className="result-list">
+                {result.rows
+                  .filter(row => needsAdmin(row))
+                  .map(row => resultRow(row, result))}
+              </dl>
+            )}
+            {result.restSummary && (
+              <p className="result-summary">{result.restSummary}</p>
+            )}
+            {result.attention < result.rows.length && (
+              <dl className="result-list">
+                {result.rows
+                  .filter(row => !needsAdmin(row))
+                  .map(row => resultRow(row, result))}
+              </dl>
+            )}
             <div className="form-footer">
               {result.cardDue > 0 && (
                 <p className="footer-note">
@@ -715,34 +889,14 @@ export default function RefundModal({
                 </p>
               )}
               <div className="buttons">
-                {result.cardDue > 0 ? (
-                  <>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={closeModal}
-                    >
-                      Close
-                    </button>
-                    <a
-                      className="primary-button"
-                      href={stripeUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open in Stripe
-                      <ArrowTopRightOnSquareIcon aria-hidden="true" />
-                    </a>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={closeModal}
-                  >
-                    Close
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={closeModal}
+                  disabled={marking}
+                >
+                  Close
+                </button>
               </div>
             </div>
           </>

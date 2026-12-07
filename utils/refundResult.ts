@@ -26,6 +26,16 @@ export interface RefundDone {
   askedToCancel: boolean;
   // A refund by items, or a cancel: inventory could have changed.
   inventoryInPlay: boolean;
+  // Cents earlier refunds on this order still had to go back to the card in
+  // Stripe when this one was recorded. Stripe is marked for the order as a
+  // whole, so marking this refund covers those as well.
+  earlierCardDue: number;
+  // The order's refunds before this one: cents to the card, credit put
+  // back, and how many there were. With this refund's own figures they say
+  // where the order stands now, without waiting for it to load again.
+  earlierCard: number;
+  earlierRestored: number;
+  earlierRefunds: number;
 }
 
 // due: left for the admin to do by hand. done: happened. failed: was meant
@@ -42,13 +52,25 @@ export interface ResultRow {
   note?: string;
 }
 
+// Where the order's money stands once this refund is counted.
+export interface RefundStanding {
+  refundedToCard: number;
+  restored: number;
+  refunds: number;
+}
+
 export interface RefundResult {
   title: string;
   summary: string;
-  // How many rows are due or failed.
+  // How many rows are due or failed. Those are listed first, under the
+  // summary; the rest follow under restSummary.
   attention: number;
-  // Cents still to refund on the card in Stripe for this refund.
+  // Said over the rows that need nothing, when some rows do need something.
+  restSummary: string | null;
+  // Cents still to refund on the card in Stripe for this refund. Zero once
+  // it has been marked refunded there.
   cardDue: number;
+  standing: RefundStanding;
   rows: ResultRow[];
 }
 
@@ -76,6 +98,8 @@ export function refundResult(
     order: Pick<Order, 'benefit' | 'customer'>;
     // Who the credit goes back to.
     memberName: string;
+    // The admin has clicked "Mark refunded in Stripe" on this screen.
+    stripeMarked?: boolean;
   }
 ): RefundResult {
   const { split } = done;
@@ -83,17 +107,39 @@ export function refundResult(
   const card = split?.card ?? 0;
   const restored = split?.creditRestored ?? 0;
   const moneyMoved = card > 0 || restored > 0;
+  const marked = card > 0 && context.stripeMarked === true;
+  const earlier = card > 0 ? done.earlierCardDue : 0;
   const rows: ResultRow[] = [];
 
   rows.push(
-    card > 0
+    marked
+      ? {
+          key: 'card',
+          label: 'To the card',
+          value: `${money(card)} refunded`,
+          tone: 'done',
+          detail:
+            earlier > 0
+              ? `Marked refunded in Stripe, along with ${money(
+                  earlier
+                )} from an earlier refund.`
+              : 'Marked refunded in Stripe.',
+        }
+      : card > 0
       ? {
           key: 'card',
           label: 'To the card',
           value: money(card),
           tone: 'due',
-          detail:
-            'Not refunded yet. Make the refund in Stripe, then click “Mark refunded in Stripe” on the order.',
+          detail: `Not refunded yet. Make the refund in Stripe, then mark it here.${
+            earlier > 0
+              ? ` Marking also covers ${money(
+                  earlier
+                )} still due from an earlier refund, ${money(
+                  card + earlier
+                )} in all.`
+              : ''
+          }`,
         }
       : split
       ? {
@@ -284,5 +330,24 @@ export function refundResult(
           attention === 1 ? 'thing is' : 'things are'
         } left for you to do.`;
 
-  return { title, summary, attention, cardDue: card, rows };
+  const restSummary =
+    attention > 0 && attention < rows.length
+      ? 'Everything else is done.'
+      : null;
+
+  const standing = {
+    refundedToCard: done.earlierCard + card,
+    restored: done.earlierRestored + restored,
+    refunds: done.earlierRefunds + (moneyMoved ? 1 : 0),
+  };
+
+  return {
+    title,
+    summary,
+    attention,
+    restSummary,
+    cardDue: marked ? 0 : card,
+    standing,
+    rows,
+  };
 }

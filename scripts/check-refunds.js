@@ -956,6 +956,10 @@ console.log(
     toCancel: 0,
     askedToCancel: false,
     inventoryInPlay: false,
+    earlierCardDue: 0,
+    earlierCard: 0,
+    earlierRestored: 0,
+    earlierRefunds: 0,
   };
   const split = (card, creditRestored) => ({
     card,
@@ -984,6 +988,7 @@ console.log(
   assert.strictEqual(full.title, 'Order canceled and refund recorded');
   assert.strictEqual(full.summary, 'One thing is left for you to do.');
   assert.strictEqual(full.cardDue, 940);
+  assert.strictEqual(full.restSummary, 'Everything else is done.');
   assert.deepStrictEqual(tones(full), {
     card: 'due',
     benefit: 'done',
@@ -998,6 +1003,70 @@ console.log(
     "Back on Pat Jones' Staff Credit."
   );
   assert.strictEqual(row(full, 'order').value, 'Canceled');
+  assert.strictEqual(
+    row(full, 'card').detail,
+    'Not refunded yet. Make the refund in Stripe, then mark it here.'
+  );
+  assert.deepStrictEqual(full.standing, {
+    refundedToCard: 940,
+    restored: 500,
+    refunds: 1,
+  });
+  assert.ok(!/earlier refund/.test(row(full, 'card').detail));
+
+  // Once it is marked refunded in Stripe on the result itself, nothing is
+  // left to do and the buttons for it go.
+  const fullInput = {
+    ...base,
+    split: split(940, 500),
+    emailed: true,
+    restocked: 1,
+    canceled: 2,
+    orderCanceled: true,
+    askedToCancel: true,
+    inventoryInPlay: true,
+  };
+  const marked = refundResult(fullInput, { ...context, stripeMarked: true });
+  assert.strictEqual(marked.summary, 'Nothing is left for you to do.');
+  assert.strictEqual(marked.cardDue, 0);
+  assert.strictEqual(marked.restSummary, null);
+  assert.strictEqual(row(marked, 'card').tone, 'done');
+  assert.strictEqual(row(marked, 'card').value, '$9.40 refunded');
+  assert.strictEqual(row(marked, 'card').detail, 'Marked refunded in Stripe.');
+
+  // Marking covers the whole order, so an earlier refund still due is said
+  // before the click and after it.
+  const withEarlier = { ...fullInput, earlierCardDue: 100 };
+  assert.ok(
+    /Marking also covers \$1\.00 still due from an earlier refund, \$10\.40 in all\./.test(
+      row(refundResult(withEarlier, context), 'card').detail
+    )
+  );
+  assert.strictEqual(
+    row(refundResult(withEarlier, { ...context, stripeMarked: true }), 'card')
+      .detail,
+    'Marked refunded in Stripe, along with $1.00 from an earlier refund.'
+  );
+
+  // The order's standing adds this refund to the ones before it; a cancel
+  // that moves no money is not another refund.
+  const before = { earlierCard: 1698, earlierRestored: 250, earlierRefunds: 2 };
+  assert.deepStrictEqual(
+    refundResult({ ...fullInput, ...before }, context).standing,
+    { refundedToCard: 2638, restored: 750, refunds: 3 }
+  );
+  assert.deepStrictEqual(
+    refundResult({ ...base, ...before, canceled: 1 }, context).standing,
+    { refundedToCard: 1698, restored: 250, refunds: 2 }
+  );
+
+  // A refund with nothing for the card has nothing to mark.
+  const creditOnly = refundResult(
+    { ...base, split: split(0, 500), emailed: true, earlierCardDue: 100 },
+    { ...context, stripeMarked: true }
+  );
+  assert.strictEqual(row(creditOnly, 'card').value, 'Nothing to refund');
+  assert.strictEqual(creditOnly.cardDue, 0);
 
   // "Cancel order" on items refunded earlier: no refund is worked out.
   const cancelOnly = refundResult(
@@ -1058,6 +1127,7 @@ console.log(
     context
   );
   assert.strictEqual(broken.summary, 'Five things are left for you to do.');
+  assert.strictEqual(broken.restSummary, null);
   assert.deepStrictEqual(tones(broken), {
     card: 'due',
     benefit: 'failed',

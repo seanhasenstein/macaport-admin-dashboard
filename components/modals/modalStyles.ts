@@ -1918,8 +1918,10 @@ export const ModalStyles = styled.div`
     outline: none;
   }
 
+  /* Each sentence heads the rows under it, so it sits close to them and
+     well clear of what is above. */
   .result-summary {
-    margin: 0.875rem 0 1rem;
+    margin: 1.375rem 0 0.625rem;
     font-size: 0.9375rem;
     font-weight: 500;
     color: #111827;
@@ -1935,7 +1937,7 @@ export const ModalStyles = styled.div`
   .result-row {
     padding: 0.75rem 1rem;
     display: grid;
-    grid-template-columns: 9.5rem minmax(0, 1fr);
+    grid-template-columns: 8.5rem minmax(0, 1fr);
     gap: 0.25rem 1rem;
     border-top: 1px solid #e5e7eb;
   }
@@ -2052,24 +2054,101 @@ export const ModalStyles = styled.div`
     margin-left: auto;
   }
 
-  /* A link that is the next thing to do, such as opening Stripe. */
-  a.primary-button {
+  /* What is done about a row sits in the row: for the card, the link to
+     Stripe and the button that records the refund as made there. */
+  .result-actions {
+    margin-top: 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .result-open,
+  .result-mark {
+    padding: 0.4375rem 0.625rem;
     display: inline-flex;
-    justify-content: center;
     align-items: center;
     gap: 0.375rem;
-    text-decoration: none;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.2;
     white-space: nowrap;
+    border: 1px solid transparent;
+    border-radius: 0.375rem;
+    cursor: pointer;
   }
 
-  a.primary-button svg {
-    width: 1rem;
-    height: 1rem;
-    opacity: 0.8;
+  .result-open {
+    color: #78350f;
+    text-decoration: none;
+    background-color: #fff;
+    border-color: #f3d38a;
   }
 
-  a.primary-button:hover {
-    background-color: #000;
+  .result-open:hover {
+    border-color: #d9a441;
+  }
+
+  .result-open svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  .result-mark {
+    color: #fff;
+    background-color: #92400e;
+  }
+
+  .result-mark:hover:not(:disabled) {
+    background-color: #78350f;
+  }
+
+  .result-mark:disabled,
+  .result-undo:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .result-open:focus-visible,
+  .result-mark:focus-visible,
+  .result-undo:focus-visible {
+    outline: 2px solid #92400e;
+    outline-offset: 2px;
+  }
+
+  /* Takes back "Mark refunded in Stripe". */
+  .result-undo {
+    padding: 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #374151;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+
+  .result-undo:hover:not(:disabled) {
+    color: #111827;
+  }
+
+  .result-error {
+    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: #b91c1c;
+  }
+
+  /* The order the result is about, in the form's own summary box: who and
+     which order on the left, where its money stands now on the right. */
+  .order-summary.result-order {
+    margin: 0.5rem 0 0;
+  }
+
+  .result-order .totals dt .sub {
+    display: block;
+    font-size: 0.75rem;
   }
 `;
 
