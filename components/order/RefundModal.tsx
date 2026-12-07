@@ -768,26 +768,10 @@ export default function RefundModal({
             ? 'Cancel this order'
             : 'Record a refund'}
         </h3>
-        {!result && (
-          <p className="modal-sub">
-            Order #{order.orderId}
-            <span className={`status-pill ${order.orderStatus.toLowerCase()}`}>
-              {ORDER_STATUS_LABEL[order.orderStatus] ?? order.orderStatus}
-            </span>
-          </p>
-        )}
-
         {result ? (
           <>
             <div className="order-summary result-order">
               <dl className="facts">
-                <div>
-                  <dt>Customer</dt>
-                  <dd>
-                    {`${order.customer.firstName} ${order.customer.lastName}`.trim()}
-                    <span className="sub">{order.customer.email}</span>
-                  </dd>
-                </div>
                 <div>
                   <dt>Order</dt>
                   <dd>
@@ -809,6 +793,13 @@ export default function RefundModal({
                       {ORDER_STATUS_LABEL[order.orderStatus] ??
                         order.orderStatus}
                     </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Customer</dt>
+                  <dd>
+                    {`${order.customer.firstName} ${order.customer.lastName}`.trim()}
+                    <span className="sub">{order.customer.email}</span>
                   </dd>
                 </div>
               </dl>
@@ -905,6 +896,32 @@ export default function RefundModal({
             <div className="order-summary">
               <dl className="facts">
                 <div>
+                  <dt>Order</dt>
+                  <dd>
+                    #{order.orderId}
+                    {order.createdAt && (
+                      <span className="sub">
+                        Placed{' '}
+                        {format(
+                          new Date(order.createdAt),
+                          "MMM d, yyyy 'at' h:mm a"
+                        )}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <span
+                      className={`status-pill ${order.orderStatus.toLowerCase()}`}
+                    >
+                      {ORDER_STATUS_LABEL[order.orderStatus] ??
+                        order.orderStatus}
+                    </span>
+                  </dd>
+                </div>
+                <div>
                   <dt>Customer</dt>
                   <dd>
                     {`${order.customer.firstName} ${order.customer.lastName}`.trim()}
@@ -914,17 +931,6 @@ export default function RefundModal({
                         {formatPhoneNumber(order.customer.phone)}
                       </span>
                     )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Placed</dt>
-                  <dd>
-                    {order.createdAt
-                      ? format(
-                          new Date(order.createdAt),
-                          "MMM d, yyyy 'at' h:mm a"
-                        )
-                      : 'Unknown'}
                   </dd>
                 </div>
                 <div>
@@ -1154,11 +1160,14 @@ export default function RefundModal({
                                       {item.sku.size.label} ·{' '}
                                       {formatToMoney(item.price, true)} each
                                       {item.status?.current && (
-                                        <span
-                                          className={`item-status ${item.status.current.toLowerCase()}`}
-                                        >
-                                          {item.status.current}
-                                        </span>
+                                        <>
+                                          <span className="status-gap"> </span>
+                                          <span
+                                            className={`item-status ${item.status.current.toLowerCase()}`}
+                                          >
+                                            {item.status.current}
+                                          </span>
+                                        </>
                                       )}
                                     </span>
                                     {personalizationLines(item).map(line => (
