@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "check:refunds": "node scripts/check-refunds.js"
+    "check:refunds": "node scripts/check-refunds.js",
+    "check:store-stats": "node scripts/check-store-stats.js"
   },
   "dependencies": {
     "@heroicons/react": "^2.1.1",
