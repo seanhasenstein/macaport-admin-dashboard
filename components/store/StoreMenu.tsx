@@ -8,7 +8,7 @@ import { StoreStatus } from '../../interfaces';
 import useOutsideClick from '../../hooks/useOutsideClick';
 import useEscapeKeydownClose from '../../hooks/useEscapeKeydownClose';
 
-const baseStoreUrl = 'https://macaport.com/store';
+const baseStoreUrl = `${process.env.NEXT_PUBLIC_DOMAIN}/store`;
 
 type Props = {
   storeId: string;
