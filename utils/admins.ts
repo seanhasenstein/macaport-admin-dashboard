@@ -11,6 +11,7 @@ export const ADMINS: { email: string; name?: string }[] = [
   { email: 'nschaefer@coveme.com', name: 'Nick Schaefer' },
   { email: 'aschaefer@macaport.com' },
   { email: 'katrina@macaport.com', name: 'Katrina Harris' },
+  { email: 'meghanne@macaport.com', name: 'Meghanne Findlay' },
 ];
 
 export const ALLOWED_ADMIN_EMAILS = ADMINS.map(a => a.email);
