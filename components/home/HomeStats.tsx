@@ -1068,6 +1068,16 @@ const HomeStatsStyles = styled.section`
     }
   }
 
+  /* One solid band of blue, two and a half pixels with the border: the
+     app-wide ring is two, which reads as thin on a control this small,
+     and three is heavy. */
+  .dates input:focus,
+  .period-select select:focus {
+    border-color: #1c44b9;
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 1.5px #1c44b9;
+  }
+
   .text-button {
     padding: 0;
     font: inherit;
