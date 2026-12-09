@@ -29,12 +29,23 @@ function TdLink({
 type Props = {
   stores: StoresTableStore[];
   tableLabel?: string;
+  // Something to go beside the label, such as a way to undo a filter.
+  labelAction?: React.ReactNode;
 };
 
-export default function StoresTable({ stores, tableLabel }: Props) {
+export default function StoresTable({
+  stores,
+  tableLabel,
+  labelAction,
+}: Props) {
   return (
     <StoresTableStyles>
-      {tableLabel ? <h2 className="table-label">{tableLabel}</h2> : null}
+      {tableLabel ? (
+        <div className="table-heading">
+          <h2 className="table-label">{tableLabel}</h2>
+          {labelAction}
+        </div>
+      ) : null}
       <Table customClass="custom-table-class">
         <table>
           <thead>
@@ -239,8 +250,26 @@ const StoresTableStyles = styled.div`
     }
   }
 
-  .table-label {
+  /* The whole row goes to the store, so the whole row answers the
+     pointer. The cells already colored for their orders keep their color. */
+  tbody
+    tr:hover
+    td:not(.hasUnfulfilled):not(.hasPrinted):not(.hasFulfilled):not(
+      .hasPartiallyShipped
+    ):not(.allShipped):not(.warning) {
+    background-color: #f6f7f9;
+  }
+
+  .table-heading {
     margin: 0 0 1.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    flex-wrap: wrap;
+  }
+
+  .table-label {
+    margin: 0;
     font-size: 1.25rem;
     font-weight: 600;
     color: #111827;

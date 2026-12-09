@@ -233,6 +233,9 @@ export interface StoresTableStore {
   // Stripe, a refund email that did not go out, or a refunded item still
   // queued to be made.
   refundsToFinish: number;
+  // Orders not yet shipped or canceled with at least one item backordered.
+  // Each is also in ordersStatusTotals under its own status.
+  backordered: number;
   ordersStatusTotals: StoresTableOrders;
 }
 

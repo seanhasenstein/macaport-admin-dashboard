@@ -18,7 +18,19 @@ process.env.TZ = 'America/Chicago';
 const assert = require('assert');
 const compileForCheck = require('./lib/compileForCheck');
 
-const build = compileForCheck('check-store-stats', ['utils/storeStats.ts']);
+const build = compileForCheck('check-store-stats', [
+  'utils/storeStats.ts',
+  'utils/statsRange.ts',
+  'utils/allStoresStats.ts',
+]);
+const {
+  presetRange,
+  isRangePreset,
+  choiceRange,
+  asRangeChoice,
+  centralDay,
+} = require(build + '/utils/statsRange.js');
+const { allStoresStats } = require(build + '/utils/allStoresStats.js');
 const {
   storeStats,
   ordersInScope,
@@ -932,3 +944,345 @@ for (const s of behind.skus) {
   assert.strictEqual(sum('personalized'), s.personalized);
 }
 console.log('items: the order lines behind each color and size');
+
+// The homepage's periods, in Central time. Noon Central on Dec. 8, 2026.
+{
+  const now = new Date('2026-12-08T18:00:00Z');
+  const iso = range => [
+    range.from && range.from.toISOString(),
+    range.to && range.to.toISOString(),
+    range.previous && range.previous.from.toISOString(),
+    range.previous && range.previous.to.toISOString(),
+  ];
+  // Today so far against yesterday up to the same time.
+  assert.deepStrictEqual(iso(presetRange('today', now)), [
+    '2026-12-08T06:00:00.000Z',
+    '2026-12-09T06:00:00.000Z',
+    '2026-12-07T06:00:00.000Z',
+    '2026-12-07T18:00:00.000Z',
+  ]);
+  // Seven days counting today.
+  assert.deepStrictEqual(iso(presetRange('last7', now)).slice(0, 3), [
+    '2026-12-02T06:00:00.000Z',
+    '2026-12-09T06:00:00.000Z',
+    '2026-11-25T06:00:00.000Z',
+  ]);
+  assert.deepStrictEqual(iso(presetRange('thisMonth', now)), [
+    '2026-12-01T06:00:00.000Z',
+    '2027-01-01T06:00:00.000Z',
+    '2026-11-01T05:00:00.000Z',
+    // As far into November as now is into December: noon on the 8th. The
+    // clocks went back on November 1, and the cut still lands on noon.
+    '2026-11-08T18:00:00.000Z',
+  ]);
+  // A finished month is compared with all of the one before it.
+  assert.deepStrictEqual(iso(presetRange('lastMonth', now)), [
+    '2026-11-01T05:00:00.000Z',
+    '2026-12-01T06:00:00.000Z',
+    '2026-10-01T05:00:00.000Z',
+    '2026-11-01T05:00:00.000Z',
+  ]);
+  assert.deepStrictEqual(iso(presetRange('lastYear', now)).slice(0, 2), [
+    '2025-01-01T06:00:00.000Z',
+    '2026-01-01T06:00:00.000Z',
+  ]);
+  assert.deepStrictEqual(iso(presetRange('all', now)), [
+    null,
+    null,
+    null,
+    null,
+  ]);
+  // Late evening Central is already tomorrow in UTC; today is still the 8th.
+  assert.strictEqual(
+    presetRange('today', new Date('2026-12-09T04:30:00Z')).from.toISOString(),
+    '2026-12-08T06:00:00.000Z'
+  );
+  assert.ok(isRangePreset('last30') && !isRangePreset('nope'));
+
+  const paid = (id, createdAt, total) =>
+    order(id, createdAt, {
+      summary: { subtotal: total, total, stripeFee: 59 },
+      items: [item(id, total, 2, 'Shipped')],
+    });
+  const rows = [
+    {
+      _id: 'a',
+      name: 'Alpha',
+      orders: [
+        paid('a1', '2026-12-02T18:00:00Z', 5000),
+        paid('a2', '2026-12-07T18:00:00Z', 3000),
+        // November: the period before.
+        paid('a0', '2026-11-03T18:00:00Z', 4000),
+      ],
+    },
+    {
+      _id: 'b',
+      name: 'Beta',
+      orders: [paid('b1', '2026-12-05T18:00:00Z', 9000)],
+    },
+    // Only an order from before: not a store with orders this month.
+    {
+      _id: 'c',
+      name: 'Gamma',
+      orders: [paid('c0', '2026-11-05T18:00:00Z', 100)],
+    },
+  ];
+  const home = allStoresStats(
+    rows,
+    'thisMonth',
+    presetRange('thisMonth', now),
+    now
+  );
+  assert.strictEqual(home.totals.orders, 3);
+  assert.strictEqual(home.totals.money.netSales, 17000);
+  assert.strictEqual(home.totals.units, 6);
+  assert.deepStrictEqual(
+    home.stores.map(s => [s.id, s.orders, s.units, s.netSales]),
+    [
+      ['b', 1, 2, 9000],
+      ['a', 2, 4, 8000],
+    ]
+  );
+  const { from: beforeFrom, to: beforeTo, ...before } = home.previous;
+  assert.deepStrictEqual(before, {
+    orders: 2,
+    units: 4,
+    netSales: 4100,
+    refunded: 0,
+  });
+  assert.strictEqual(home.refundedOrders, 0);
+  // One product a store here, most garments first; ties by sales.
+  assert.deepStrictEqual(
+    home.products.map(p => [p.storeId, p.units, p.sales]),
+    [
+      ['a', 4, 16000],
+      ['b', 2, 18000],
+    ]
+  );
+  assert.strictEqual(home.productCount, 2);
+  // The period's orders, newest first, each with its store and its total.
+  assert.deepStrictEqual(
+    home.latest.map(o => [o.orderId, o.storeId, o.storeName, o.total]),
+    [
+      ['a2', 'a', 'Alpha', 3000],
+      ['b1', 'b', 'Beta', 9000],
+      ['a1', 'a', 'Alpha', 5000],
+    ]
+  );
+  // An unfulfilled order with its receipt printed reads as printed, and
+  // an order with no name on it has an empty one, not "undefined".
+  const named = allStoresStats(
+    [
+      {
+        _id: 'a',
+        name: 'Alpha',
+        orders: [
+          {
+            ...paid('p1', '2026-12-02T18:00:00Z', 5000),
+            orderStatus: 'Unfulfilled',
+            meta: { receiptPrinted: true },
+            customer: { firstName: ' Ann ', lastName: 'Lee' },
+          },
+          {
+            ...paid('p2', '2026-12-03T18:00:00Z', 5000),
+            orderStatus: 'Unfulfilled',
+            meta: {},
+            customer: undefined,
+          },
+        ],
+      },
+    ],
+    'thisMonth',
+    presetRange('thisMonth', now),
+    now
+  );
+  // An old order with no summary, status or items, as the query hands it
+  // over (an empty summary and no items), adds up to nothing instead of
+  // stopping the whole answer.
+  const bare = allStoresStats(
+    [
+      {
+        _id: 'a',
+        name: 'Alpha',
+        orders: [
+          {
+            orderId: 'x1',
+            createdAt: '2026-12-02T18:00:00Z',
+            summary: {},
+            refund: {},
+            items: [],
+          },
+          paid('x2', '2026-12-03T18:00:00Z', 5000),
+        ],
+      },
+    ],
+    'thisMonth',
+    presetRange('thisMonth', now),
+    now
+  );
+  assert.strictEqual(bare.totals.orders, 2);
+  assert.strictEqual(bare.totals.money.netSales, 5000);
+  assert.ok(!/NaN/.test(JSON.stringify(bare)));
+  assert.deepStrictEqual(
+    bare.latest.map(o => [o.orderId, o.status, o.total]),
+    [
+      ['x2', bare.latest[0].status, 5000],
+      ['x1', '', 0],
+    ]
+  );
+  // A year still being typed is not a period.
+  assert.strictEqual(
+    asRangeChoice({ preset: 'custom', from: '0202-11-01', to: '2026-11-08' }),
+    null
+  );
+  assert.deepStrictEqual(
+    named.latest.map(o => [o.orderId, o.status, o.customer]),
+    [
+      ['p2', 'Unfulfilled', ''],
+      ['p1', 'Printed', 'Ann Lee'],
+    ]
+  );
+  // Compared with the first of last month up to the same point in it.
+  assert.strictEqual(beforeFrom, '2026-11-01T05:00:00.000Z');
+  assert.strictEqual(beforeTo, '2026-11-08T18:00:00.000Z');
+  // Each store's own net sales less what Stripe kept on them.
+  for (const s of home.stores) {
+    assert.ok(s.netAfterFees > 0 && s.netAfterFees < s.netSales);
+  }
+  assert.strictEqual(home.trend.through, 7);
+  // November's first eight days, to set against December's.
+  assert.strictEqual(home.trend.before.length, 8);
+  assert.strictEqual(home.trend.before[0].start, '2026-11-01');
+  assert.strictEqual(
+    home.trend.before.reduce((sum, p) => sum + p.netSales, 0),
+    4100
+  );
+  assert.deepStrictEqual(
+    home.stores.map(s => [s.openDate, s.closeDate]),
+    [
+      [null, null],
+      [null, null],
+    ]
+  );
+  // The chart runs from the first of the month to today, quiet days and all.
+  assert.strictEqual(home.trend.bucket, 'day');
+  assert.strictEqual(home.trend.points.length, 8);
+  assert.strictEqual(home.trend.points[0].start, '2026-12-01');
+  assert.strictEqual(
+    home.trend.points.reduce((sum, p) => sum + p.netSales, 0),
+    17000
+  );
+  // All time: everything, and nothing to compare with.
+  const ever = allStoresStats(rows, 'all', presetRange('all', now), now);
+  assert.strictEqual(ever.totals.orders, 5);
+  assert.strictEqual(ever.previous, null);
+  assert.deepStrictEqual(ever.trend.before, []);
+  assert.strictEqual(ever.stores.length, 3);
+  // Today is charted by the hour: the whole day, with the hours still to
+  // come left empty.
+  const day = allStoresStats(
+    [
+      {
+        _id: 'a',
+        name: 'Alpha',
+        orders: [
+          paid('h0', '2026-12-08T06:30:00Z', 2500),
+          paid('h1', '2026-12-08T15:10:00Z', 4000),
+          paid('h2', '2026-12-08T15:50:00Z', 1000),
+          paid('h3', '2026-12-07T15:00:00Z', 700),
+        ],
+      },
+    ],
+    'today',
+    presetRange('today', now),
+    now
+  );
+  assert.strictEqual(day.trend.bucket, 'hour');
+  assert.strictEqual(day.trend.points.length, 24);
+  assert.strictEqual(day.trend.points[0].tick, '12 AM');
+  assert.strictEqual(day.trend.points[0].netSales, 2500);
+  assert.strictEqual(day.trend.points[9].label, '9 AM – 10 AM');
+  assert.strictEqual(day.trend.points[9].orders, 2);
+  assert.strictEqual(day.trend.points[9].netSales, 5000);
+  // Noon Central is the thirteenth hour.
+  assert.strictEqual(day.trend.through, 12);
+  assert.strictEqual(
+    day.trend.points.reduce((sum, p) => sum + p.netSales, 0),
+    day.totals.money.netSales
+  );
+  assert.strictEqual(day.previous.netSales, 700);
+  // Yesterday by the hour, up to noon: its 9 AM order is the tenth point.
+  assert.strictEqual(day.trend.before.length, 12);
+  assert.strictEqual(day.trend.before[9].netSales, 700);
+  // Picked dates: both ends included, compared with as many days straight
+  // before. A finished run is compared with all of them.
+  const picked = choiceRange(
+    { preset: 'custom', from: '2026-11-02', to: '2026-11-05' },
+    now
+  );
+  assert.deepStrictEqual(iso(picked), [
+    '2026-11-02T06:00:00.000Z',
+    '2026-11-06T06:00:00.000Z',
+    '2026-10-29T05:00:00.000Z',
+    '2026-11-02T06:00:00.000Z',
+  ]);
+  // One still going is cut to the same time of day.
+  assert.deepStrictEqual(
+    iso(
+      choiceRange(
+        { preset: 'custom', from: '2026-12-07', to: '2026-12-08' },
+        now
+      )
+    ),
+    [
+      '2026-12-07T06:00:00.000Z',
+      '2026-12-09T06:00:00.000Z',
+      '2026-12-05T06:00:00.000Z',
+      '2026-12-06T18:00:00.000Z',
+    ]
+  );
+  assert.deepStrictEqual(asRangeChoice('last7'), { preset: 'last7' });
+  assert.deepStrictEqual(asRangeChoice({ preset: 'all', from: 'x' }), {
+    preset: 'all',
+  });
+  assert.strictEqual(
+    asRangeChoice({ preset: 'custom', from: '2026-02-30', to: '2026-03-01' }),
+    null
+  );
+  assert.strictEqual(
+    asRangeChoice({ preset: 'custom', from: '2026-03-02', to: '2026-03-01' }),
+    null
+  );
+  assert.strictEqual(
+    asRangeChoice({ preset: 'custom', from: '2026-03-01' }),
+    null
+  );
+  assert.strictEqual(asRangeChoice('nonsense'), null);
+  assert.strictEqual(
+    centralDay(new Date('2026-12-09T03:00:00Z')),
+    '2026-12-08'
+  );
+  // A single picked day is charted by the hour, like today.
+  const oneDay = allStoresStats(
+    rows,
+    'custom',
+    choiceRange(
+      { preset: 'custom', from: '2026-12-02', to: '2026-12-02' },
+      now
+    ),
+    now
+  );
+  assert.strictEqual(oneDay.preset, 'custom');
+  assert.strictEqual(oneDay.trend.bucket, 'hour');
+  assert.strictEqual(oneDay.trend.points.length, 24);
+  assert.strictEqual(oneDay.trend.through, 23);
+  assert.strictEqual(
+    oneDay.trend.points.reduce((sum, p) => sum + p.orders, 0),
+    oneDay.totals.orders
+  );
+  // Nothing in the period.
+  const none = allStoresStats([], 'today', presetRange('today', now), now);
+  assert.strictEqual(none.totals.orders, 0);
+  assert.deepStrictEqual(none.trend.points, []);
+}
+console.log('homepage: periods in Central time, and all stores added up');
