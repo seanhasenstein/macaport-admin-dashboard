@@ -1,6 +1,7 @@
 import { Db, ObjectId, WithoutId } from 'mongodb';
 import { formatISO } from 'date-fns';
 import {
+  Order,
   Store,
   StoreProduct,
   Color,
@@ -125,6 +126,28 @@ const REFUND_TO_FINISH = {
   ],
 };
 
+// An order still in hand with at least one item waiting on stock. It is
+// also counted under its own status: this says why it is waiting.
+const HAS_BACKORDERED_ITEM = {
+  $and: [
+    { $not: { $in: ['$$o.orderStatus', SETTLED_ORDER_STATUSES] } },
+    {
+      $anyElementTrue: {
+        $map: {
+          input: { $ifNull: ['$$o.items', []] },
+          as: 'i',
+          in: {
+            $and: [
+              { $eq: ['$$i.status.current', 'Backordered'] },
+              { $gt: ['$$i.quantity', 0] },
+            ],
+          },
+        },
+      },
+    },
+  ],
+};
+
 function orderCount(cond: Record<string, unknown>) {
   return { $size: { $filter: { input: '$$orders', as: 'o', cond } } };
 }
@@ -170,6 +193,12 @@ function storesTableRowStage() {
         $let: {
           vars: { orders: { $ifNull: ['$orders', []] } },
           in: orderCount(REFUND_TO_FINISH),
+        },
+      },
+      backordered: {
+        $let: {
+          vars: { orders: { $ifNull: ['$orders', []] } },
+          in: orderCount(HAS_BACKORDERED_ITEM),
         },
       },
       ordersStatusTotals: {
@@ -279,6 +308,124 @@ export async function getHomepageStores(db: Db, now = new Date()) {
   return db
     .collection<Store>('stores')
     .aggregate<StoresTableStore>(pipeline)
+    .toArray();
+}
+
+// ---------------------------------------------------------------------------
+// Orders for the all-stores sales figures
+// ---------------------------------------------------------------------------
+
+export interface StoreOrdersForStats {
+  _id: string;
+  name: string;
+  openDate?: string;
+  closeDate?: string | null;
+  orders: Order[];
+}
+
+/**
+ * The orders placed from `from` up to (not including) `to`, by store, for
+ * the sales figures on the homepage. With no dates it is every order.
+ *
+ * Each order is cut down inside Mongo to the fields utils/storeStats.ts
+ * reads for money and unit counts (no customer, address, images or
+ * personalization), so a year of orders is a few megabytes rather than the
+ * hundreds a full store document would be. Anything that needs more of an
+ * order than that must not use this.
+ */
+export async function getOrdersForStats(
+  db: Db,
+  from: Date | null,
+  to: Date | null
+) {
+  // createdAt is an ISO string; one that cannot be read is left out.
+  const placed = {
+    $convert: {
+      input: '$$o.createdAt',
+      to: 'date',
+      onError: null,
+      onNull: null,
+    },
+  };
+  const pipeline = [
+    {
+      $project: {
+        name: 1,
+        openDate: 1,
+        closeDate: 1,
+        orders: {
+          $map: {
+            input: {
+              $filter: {
+                input: { $ifNull: ['$orders', []] },
+                as: 'o',
+                cond: {
+                  $let: {
+                    vars: { at: placed },
+                    in:
+                      from && to
+                        ? {
+                            $and: [
+                              { $gte: ['$$at', from] },
+                              { $lt: ['$$at', to] },
+                            ],
+                          }
+                        : { $ne: ['$$at', null] },
+                  },
+                },
+              },
+            },
+            as: 'o',
+            in: {
+              orderId: '$$o.orderId',
+              createdAt: '$$o.createdAt',
+              orderStatus: '$$o.orderStatus',
+              // For the list of latest orders: a name and no more.
+              customer: {
+                firstName: '$$o.customer.firstName',
+                lastName: '$$o.customer.lastName',
+              },
+              meta: { receiptPrinted: '$$o.meta.receiptPrinted' },
+              // An old order without one still adds up, to nothing.
+              summary: { $ifNull: ['$$o.summary', {}] },
+              refund: {
+                card: '$$o.refund.card',
+                amount: '$$o.refund.amount',
+                returnedItems: '$$o.refund.returnedItems',
+              },
+              items: {
+                $map: {
+                  input: { $ifNull: ['$$o.items', []] },
+                  as: 'i',
+                  in: {
+                    id: '$$i.id',
+                    name: '$$i.name',
+                    quantity: '$$i.quantity',
+                    itemTotal: '$$i.itemTotal',
+                    status: { current: '$$i.status.current' },
+                    sku: {
+                      storeProductId: '$$i.sku.storeProductId',
+                      size: { price: '$$i.sku.size.price' },
+                    },
+                  },
+                },
+              },
+              // Read by orderAdjustments() on orders from the old programs.
+              sheboyganLutheranStaffDiscount:
+                '$$o.sheboyganLutheranStaffDiscount',
+              switchFitnessDiscount: '$$o.switchFitnessDiscount',
+              teacherAppreciation: '$$o.teacherAppreciation',
+            },
+          },
+        },
+      },
+    },
+    { $match: { 'orders.0': { $exists: true } } },
+  ];
+
+  return db
+    .collection<Store>('stores')
+    .aggregate<StoreOrdersForStats>(pipeline)
     .toArray();
 }
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import styled from 'styled-components';
 import { Order } from '../../interfaces';
+import TrendChart, { shortMoney } from '../common/TrendChart';
 import { CsvButton } from './PanelToolbar';
 import useStoredState from '../../hooks/useStoredState';
 import { downloadCsv } from '../../utils/downloadCsv';
@@ -9,7 +10,6 @@ import {
   TrendBucket,
   trendBucketStart,
   trendCsv,
-  TrendPoint,
 } from '../../utils/storeStats';
 
 type Props = {
@@ -56,209 +56,6 @@ function money(cents: number) {
 
 function count(value: number) {
   return value.toLocaleString('en-US');
-}
-
-// "$1.2k" for an axis, where the full amount would not fit.
-function shortMoney(cents: number) {
-  const amount = cents / 100;
-  if (amount >= 1000) {
-    const thousands = amount / 1000;
-    return `$${
-      Number.isInteger(thousands) ? thousands : thousands.toFixed(1)
-    }k`;
-  }
-  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
-}
-
-// The smallest round number at or above the largest value that splits into
-// four even steps, so the gridlines land on round figures.
-function axisTop(max: number, whole: boolean) {
-  if (max <= 0) return whole ? 4 : 400;
-  const rough = max / 4;
-  const magnitude = Math.pow(10, Math.floor(Math.log10(rough)));
-  const step =
-    [1, 2, 2.5, 5, 10].map(m => m * magnitude).find(s => s >= rough) ??
-    10 * magnitude;
-  return (whole ? Math.max(1, Math.ceil(step)) : step) * 4;
-}
-
-const WIDTH = 660;
-const HEIGHT = 190;
-const PLOT = { left: 46, right: 4, top: 20, bottom: 24 };
-
-type ChartProps = {
-  title: string;
-  points: TrendPoint[];
-  value: (point: TrendPoint) => number;
-  axisLabel: (value: number) => string;
-  whole?: boolean;
-  // Draw a line through the values rather than a bar for each: for a
-  // running total, where each value carries on from the one before.
-  line?: boolean;
-  // Dates to mark, by the `start` of the bar they fall in.
-  markers: { start: string; label: string }[];
-  hovered: number | null;
-  onHover: (index: number | null) => void;
-};
-
-function BarChart({
-  title,
-  points,
-  value,
-  axisLabel,
-  whole = false,
-  line = false,
-  markers,
-  hovered,
-  onHover,
-}: ChartProps) {
-  const plotWidth = WIDTH - PLOT.left - PLOT.right;
-  const plotHeight = HEIGHT - PLOT.top - PLOT.bottom;
-  const top = axisTop(Math.max(...points.map(value)), whole);
-  const band = plotWidth / points.length;
-  // A 2px gap between bars, less only when the bars are thinner than that.
-  const barWidth = Math.max(1, band - Math.min(2, band * 0.3));
-  const y = (v: number) => PLOT.top + plotHeight - (v / top) * plotHeight;
-  const baseline = PLOT.top + plotHeight;
-  const center = (index: number) => PLOT.left + band * index + band / 2;
-  // About eight labels along the bottom, however many bars there are.
-  const tickEvery = Math.max(1, Math.ceil(points.length / 8));
-
-  return (
-    <figure className="chart">
-      <svg
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        role="img"
-        aria-label={`${title}. The same figures are in the table below.`}
-        onMouseLeave={() => onHover(null)}
-      >
-        {[0, 1, 2, 3, 4].map(step => {
-          const v = (top / 4) * step;
-          return (
-            <g key={step}>
-              <line
-                x1={PLOT.left}
-                x2={WIDTH - PLOT.right}
-                y1={y(v)}
-                y2={y(v)}
-                className={step === 0 ? 'axis' : 'grid'}
-              />
-              <text x={PLOT.left - 8} y={y(v) + 3.5} className="y-label">
-                {axisLabel(v)}
-              </text>
-            </g>
-          );
-        })}
-
-        {line && points.length > 1 && (
-          <>
-            <path
-              d={`M${center(0)},${baseline} ${points
-                .map((p, i) => `L${center(i)},${y(value(p))}`)
-                .join(' ')} L${center(points.length - 1)},${baseline} Z`}
-              className="area"
-            />
-            <path
-              d={points
-                .map((p, i) => `${i ? 'L' : 'M'}${center(i)},${y(value(p))}`)
-                .join(' ')}
-              className="line"
-            />
-          </>
-        )}
-
-        {points.map((point, index) => {
-          const x = PLOT.left + band * index + (band - barWidth) / 2;
-          const height = baseline - y(value(point));
-          // Rounded at the data end, square on the baseline.
-          const radius = Math.min(4, barWidth / 2, height);
-          return (
-            <g key={point.start}>
-              {hovered === index && !line && (
-                <rect
-                  x={PLOT.left + band * index}
-                  y={PLOT.top}
-                  width={band}
-                  height={plotHeight}
-                  className="band"
-                />
-              )}
-              {line && (hovered === index || points.length === 1) && (
-                <>
-                  <line
-                    x1={center(index)}
-                    x2={center(index)}
-                    y1={PLOT.top}
-                    y2={baseline}
-                    className="crosshair"
-                  />
-                  <circle
-                    cx={center(index)}
-                    cy={y(value(point))}
-                    r={4}
-                    className="point"
-                  />
-                </>
-              )}
-              {!line && height > 0 && (
-                <path
-                  d={`M${x},${baseline} V${baseline - height + radius} Q${x},${
-                    baseline - height
-                  } ${x + radius},${baseline - height} H${
-                    x + barWidth - radius
-                  } Q${x + barWidth},${baseline - height} ${x + barWidth},${
-                    baseline - height + radius
-                  } V${baseline} Z`}
-                  className={hovered === index ? 'bar hovered' : 'bar'}
-                />
-              )}
-              {index % tickEvery === 0 && (
-                <text
-                  x={PLOT.left + band * index + band / 2}
-                  y={HEIGHT - 7}
-                  className="x-label"
-                >
-                  {point.tick}
-                </text>
-              )}
-              {/* The whole column is the hover target, not only the bar. */}
-              <rect
-                x={PLOT.left + band * index}
-                y={PLOT.top}
-                width={band}
-                height={plotHeight + PLOT.bottom}
-                className="hit"
-                onMouseEnter={() => onHover(index)}
-              />
-            </g>
-          );
-        })}
-
-        {markers.map(marker => {
-          const index = points.findIndex(p => p.start === marker.start);
-          if (index < 0) return null;
-          const x = PLOT.left + band * index + band / 2;
-          // Keep the word inside the plot at either end; a longer label
-          // needs more room.
-          const edge = Math.max(30, marker.label.length * 3);
-          const anchor =
-            x < PLOT.left + edge
-              ? 'start'
-              : x > WIDTH - PLOT.right - edge
-              ? 'end'
-              : 'middle';
-          return (
-            <g key={marker.label} className="marker">
-              <line x1={x} x2={x} y1={PLOT.top - 6} y2={baseline} />
-              <text x={x} y={PLOT.top - 10} textAnchor={anchor}>
-                {marker.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-    </figure>
-  );
 }
 
 export default function StoreTrendsPanel({
@@ -515,12 +312,12 @@ export default function StoreTrendsPanel({
             )}
           </p>
         </div>
-        <BarChart
-          title={
+        <TrendChart
+          title={`${
             running
               ? `Running total of ${measureLabel.toLowerCase()} by ${unit}`
               : `${measureLabel} by ${unit}`
-          }
+          }. The same figures are in the table below.`}
           points={chartPoints}
           line={running}
           value={p => p[measure]}
@@ -825,99 +622,6 @@ const StoreTrendsPanelStyles = styled.div`
       font-size: 0.8125rem;
       font-weight: 600;
       color: #374151;
-    }
-  }
-
-  .chart {
-    margin: 0.375rem 0 0;
-
-    svg {
-      display: block;
-      width: 100%;
-      height: auto;
-      overflow: visible;
-    }
-
-    .grid {
-      stroke: #e5e7eb;
-      stroke-width: 1;
-    }
-
-    .axis {
-      stroke: #9ca3af;
-      stroke-width: 1;
-    }
-
-    .y-label,
-    .x-label {
-      font-size: 10.5px;
-      fill: #6b7280;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .y-label {
-      text-anchor: end;
-    }
-
-    .x-label {
-      text-anchor: middle;
-    }
-
-    /* Plain gray, so the app's blue stays for links and selected controls. */
-    .bar {
-      fill: #6b7280;
-
-      &.hovered {
-        fill: #1f2937;
-      }
-    }
-
-    .line {
-      fill: none;
-      stroke: #374151;
-      stroke-width: 2;
-      stroke-linejoin: round;
-      stroke-linecap: round;
-    }
-
-    .area {
-      fill: #6b7280;
-      opacity: 0.12;
-    }
-
-    .crosshair {
-      stroke: #9ca3af;
-      stroke-width: 1;
-    }
-
-    .point {
-      fill: #111827;
-      stroke: #fff;
-      stroke-width: 2;
-    }
-
-    .marker {
-      pointer-events: none;
-
-      line {
-        stroke: #6b7280;
-        stroke-width: 1;
-        stroke-dasharray: 3 3;
-      }
-
-      text {
-        font-size: 10px;
-        font-weight: 600;
-        fill: #4b5563;
-      }
-    }
-
-    .band {
-      fill: #f3f4f6;
-    }
-
-    .hit {
-      fill: transparent;
     }
   }
 
