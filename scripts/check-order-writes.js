@@ -181,23 +181,20 @@ async function startMongod() {
   };
 }
 
-// A Db whose `stores` collection pushes an order, the way the storefront
-// does, immediately after any read of a whole store and before the write
-// that follows it.
-function dbWithOrderArrivingAfterRead(db, storeId, arriving) {
+// A Db whose `stores` collection makes a change (an order pushed by the
+// storefront, unless told otherwise) immediately after any read of a whole
+// store and before the write that follows it.
+function dbWithChangeAfterRead(db, storeId, change) {
   const real = db.collection('stores');
-  let pushed = false;
+  let made = false;
   const stores = new Proxy(real, {
     get(target, prop) {
       if (prop === 'findOne') {
         return async (...args) => {
           const found = await target.findOne(...args);
-          if (!pushed) {
-            pushed = true;
-            await target.updateOne(
-              { _id: storeId },
-              { $push: { orders: arriving } }
-            );
+          if (!made) {
+            made = true;
+            await target.updateOne({ _id: storeId }, change);
           }
           return found;
         };
@@ -206,8 +203,10 @@ function dbWithOrderArrivingAfterRead(db, storeId, arriving) {
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  return { collection: () => stores, arrived: () => pushed };
+  return { collection: () => stores, made: () => made };
 }
+
+const orderArriving = () => ({ $push: { orders: lateOrder() } });
 
 async function main() {
   const { client, stop } = await startMongod();
@@ -234,12 +233,12 @@ async function main() {
     // have left them, and an order that arrives mid-way is still there.
     const check = async (label, expected, run) => {
       const _id = await seed();
-      const racing = dbWithOrderArrivingAfterRead(db, _id, lateOrder());
+      const racing = dbWithChangeAfterRead(db, _id, orderArriving());
       const returned = await run(racing, String(_id));
       // An update that does not read first gives the order no gap to arrive
       // in, so there it arrives before a second run. One that does read must
       // have kept it, which the comparison below checks.
-      if (!racing.arrived()) {
+      if (!racing.made()) {
         await push(_id);
         await run(db, String(_id));
       }
@@ -290,15 +289,125 @@ async function main() {
       (d, id) => orderDb.shipAllFulfilledOrderItems(d, id, 'user1')
     );
 
-    // Trigger shipment with the order arriving between its read and write,
-    // which is the case the Proxy above sets up, checked on its own.
+    // A refund cancels an order while a shipment is being triggered. Whether
+    // the change lands after a read or, with no read, just before the write,
+    // the order must stay canceled and not come out Shipped.
     {
-      const _id = await seed();
-      const racing = dbWithOrderArrivingAfterRead(db, _id, lateOrder());
+      const cancel = {
+        $set: {
+          'orders.2.orderStatus': 'Canceled',
+          'orders.2.items.0.status.current': 'Canceled',
+          'orders.2.items.1.status.current': 'Canceled',
+        },
+      };
+      let _id = await seed();
+      const racing = dbWithChangeAfterRead(db, _id, cancel);
       await orderDb.shipAllFulfilledOrderItems(racing, String(_id), 'user1');
+      if (!racing.made()) {
+        _id = await seed();
+        await stores.updateOne({ _id }, cancel);
+        await orderDb.shipAllFulfilledOrderItems(db, String(_id), 'user1');
+      }
       const after = await ordersOf(_id);
-      assert.deepStrictEqual(after[after.length - 1], normalize(lateOrder()));
-      console.log('ok  trigger shipment keeps an order placed mid-way');
+      assert.strictEqual(after[2].orderStatus, 'Canceled');
+      assert.deepStrictEqual(
+        after[2].items.map(i => i.status.current),
+        ['Canceled', 'Canceled']
+      );
+      console.log('ok  trigger shipment keeps an order canceled mid-way');
+    }
+
+    // The status filters in trigger shipment against handleUpdateOrderStatus,
+    // for every mix of up to three items and every status an order can have.
+    // 'Other' stands for a value the code does not know.
+    {
+      const itemStatuses = [
+        'Unfulfilled',
+        'Backordered',
+        'Fulfilled',
+        'Shipped',
+        'Canceled',
+        'Other',
+      ];
+      let mixes = [[]];
+      const all = [[]];
+      for (let size = 1; size <= 3; size++) {
+        mixes = mixes.flatMap(mix => itemStatuses.map(s => [...mix, s]));
+        all.push(...mixes);
+      }
+      const orders = [
+        'Unfulfilled',
+        'Fulfilled',
+        'PartiallyShipped',
+        'Shipped',
+        'Canceled',
+      ].flatMap(orderStatus =>
+        all.map(mix =>
+          order(`${orderStatus}:${mix.join(',')}`, orderStatus, mix)
+        )
+      );
+      const _id = new ObjectId();
+      await stores.insertOne({ _id, products: [], orders });
+      await orderDb.shipAllFulfilledOrderItems(db, String(_id), 'user1');
+      assert.deepStrictEqual(
+        await ordersOf(_id),
+        normalize(oldShip(orders, 'user1'))
+      );
+      console.log(
+        `ok  trigger shipment gives ${orders.length} orders the right status`
+      );
+    }
+
+    // Orders from before a field existed: no meta on the order or its item,
+    // and one with no items at all, which is left as it is.
+    {
+      const _id = new ObjectId();
+      const bare = { id: 'x', status: { current: 'Unfulfilled' } };
+      await stores.insertOne({
+        _id,
+        products: [],
+        orders: [
+          { orderId: 'OLD', orderStatus: 'Unfulfilled', items: [bare] },
+          { orderId: 'NONE', orderStatus: 'Unfulfilled' },
+        ],
+      });
+      const id = String(_id);
+      await orderDb.markReceiptsPrintedForOrders(db, id, ['OLD']);
+      await orderDb.updateAllUnfulfilledOrderItemsToFulfilled(
+        db,
+        id,
+        'OLD',
+        'user1'
+      );
+      await orderDb.shipAllFulfilledOrderItems(db, id, 'user1');
+      const [old, none] = await ordersOf(_id);
+      assert.strictEqual(old.orderStatus, 'Shipped');
+      assert.strictEqual(old.meta.receiptPrinted, true);
+      assert.deepStrictEqual(Object.keys(old.items[0].status.meta).sort(), [
+        'Fulfilled',
+        'Shipped',
+      ]);
+      assert.deepStrictEqual(none, {
+        orderId: 'NONE',
+        orderStatus: 'Unfulfilled',
+      });
+      console.log('ok  orders missing older fields');
+    }
+
+    // A store that does not exist: nothing is created.
+    {
+      const before = await stores.countDocuments();
+      const id = String(new ObjectId());
+      await assert.rejects(
+        orderDb.shipAllFulfilledOrderItems(db, id, 'user1'),
+        /Invalid store ID/
+      );
+      assert.strictEqual(
+        await orderDb.unmarkReceiptPrintedForOrder(db, id, 'A'),
+        undefined
+      );
+      assert.strictEqual(await stores.countDocuments(), before);
+      console.log('ok  a missing store is not created');
     }
 
     // Trigger shipment on a store with nothing to ship.
