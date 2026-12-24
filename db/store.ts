@@ -518,16 +518,24 @@ export async function createStore(db: Db, storeInput: StoreWithoutId) {
   return { _id: result.insertedId };
 }
 
+// Never writes `orders`. The storefront $pushes new orders onto that array at
+// any moment, so setting it from a copy read earlier would erase them. Orders
+// are changed in place by the functions in db/order.ts instead.
 export async function updateStore(
   db: Db,
   id: string,
   updates: Record<string, any>
 ) {
+  const safeUpdates = Object.fromEntries(
+    Object.entries(updates).filter(
+      ([key]) => key !== 'orders' && !key.startsWith('orders.')
+    )
+  );
   const result = await db
     .collection<StoreWithId>('stores')
     .findOneAndUpdate(
       { _id: new ObjectId(id) },
-      { $set: { ...updates, updatedAt: formatISO(new Date()) } },
+      { $set: { ...safeUpdates, updatedAt: formatISO(new Date()) } },
       { upsert: true, returnDocument: 'after' }
     );
   return result.value;
@@ -545,6 +553,23 @@ export async function addProductToStore(
       { $push: { products: product } },
       { upsert: true, returnDocument: 'after' }
     );
+  return result.value;
+}
+
+export async function removeProductFromStore(
+  db: Db,
+  storeId: string,
+  productId: string
+) {
+  const result = await db.collection<StoreWithId>('stores').findOneAndUpdate(
+    { _id: new ObjectId(storeId) },
+    {
+      $pull: { products: { id: productId } },
+      $set: { updatedAt: formatISO(new Date()) },
+    },
+    { returnDocument: 'after' }
+  );
+  if (!result.value) throw new Error('Invalid store ID provided.');
   return result.value;
 }
 

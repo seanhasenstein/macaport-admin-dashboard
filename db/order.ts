@@ -1,4 +1,5 @@
 import { Db, ObjectId } from 'mongodb';
+import { formatISO } from 'date-fns';
 
 import {
   Store,
@@ -117,63 +118,44 @@ export async function updateOrderItemStatus(
   }
 }
 
+// The three updates below, and shipAllFulfilledOrderItems after them, change
+// orders in place with array filters. They must never read the store and
+// write `orders` back as a whole: the storefront $pushes a new order onto
+// that array at any moment, and a whole-array write would erase it.
+
 export async function updateAllUnfulfilledOrderItemsToFulfilled(
   db: Db,
   storeId: string,
   orderId: string,
   userId: string
 ) {
-  const store = await db
-    .collection<StoreWithId>('stores')
-    .findOne({ _id: new ObjectId(storeId) });
+  const result = await db.collection<StoreWithId>('stores').findOneAndUpdate(
+    { _id: new ObjectId(storeId) },
+    {
+      $set: {
+        'orders.$[order].items.$[item].status.current': 'Fulfilled',
+        'orders.$[order].items.$[item].status.meta.Fulfilled': {
+          user: userId,
+          updatedAt: new Date().toISOString(),
+        },
+        // A partially shipped order stays partially shipped.
+        'orders.$[notPartiallyShipped].orderStatus': 'Fulfilled',
+      },
+    },
+    {
+      arrayFilters: [
+        { 'order.orderId': orderId },
+        { 'item.status.current': { $in: ['Unfulfilled', 'Backordered'] } },
+        {
+          'notPartiallyShipped.orderId': orderId,
+          'notPartiallyShipped.orderStatus': { $ne: 'PartiallyShipped' },
+        },
+      ],
+      returnDocument: 'after',
+    }
+  );
 
-  if (store) {
-    const updatedOrders = store.orders.map(order => {
-      if (order.orderId === orderId) {
-        return {
-          ...order,
-          orderStatus:
-            order.orderStatus === 'PartiallyShipped'
-              ? ('PartiallyShipped' as const)
-              : ('Fulfilled' as const),
-          items: order.items.map(item => {
-            if (
-              item.status.current === 'Unfulfilled' ||
-              item.status.current === 'Backordered'
-            ) {
-              return {
-                ...item,
-                status: {
-                  current: 'Fulfilled' as const,
-                  meta: {
-                    ...item.status.meta,
-                    Fulfilled: {
-                      user: userId,
-                      updatedAt: new Date().toISOString(),
-                    },
-                  },
-                },
-              };
-            } else {
-              return item;
-            }
-          }),
-        };
-      } else {
-        return order;
-      }
-    });
-
-    const result = await db
-      .collection<StoreWithId>('stores')
-      .findOneAndUpdate(
-        { _id: new ObjectId(storeId) },
-        { $set: { orders: updatedOrders } },
-        { returnDocument: 'after' }
-      );
-
-    return result.value;
-  }
+  return result.value ?? undefined;
 }
 
 export async function unmarkReceiptPrintedForOrder(
@@ -181,34 +163,16 @@ export async function unmarkReceiptPrintedForOrder(
   storeId: string,
   orderId: string
 ) {
-  const store = await db
-    .collection<StoreWithId>('stores')
-    .findOne({ _id: new ObjectId(storeId) });
+  const result = await db.collection<StoreWithId>('stores').findOneAndUpdate(
+    { _id: new ObjectId(storeId) },
+    { $set: { 'orders.$[order].meta.receiptPrinted': false } },
+    {
+      arrayFilters: [{ 'order.orderId': orderId }],
+      returnDocument: 'after',
+    }
+  );
 
-  if (store) {
-    const updatedOrders = store.orders.map(order => {
-      if (order.orderId === orderId) {
-        return {
-          ...order,
-          meta: {
-            ...order.meta,
-            receiptPrinted: false,
-          },
-        };
-      }
-      return order;
-    });
-
-    const result = await db
-      .collection<StoreWithId>('stores')
-      .findOneAndUpdate(
-        { _id: new ObjectId(storeId) },
-        { $set: { orders: updatedOrders } },
-        { returnDocument: 'after' }
-      );
-
-    return result.value;
-  }
+  return result.value ?? undefined;
 }
 
 export async function markReceiptsPrintedForOrders(
@@ -216,33 +180,107 @@ export async function markReceiptsPrintedForOrders(
   storeId: string,
   orderIds: string[]
 ) {
-  const store = await db
-    .collection<StoreWithId>('stores')
-    .findOne({ _id: new ObjectId(storeId) });
+  const result = await db.collection<StoreWithId>('stores').findOneAndUpdate(
+    { _id: new ObjectId(storeId) },
+    { $set: { 'orders.$[order].meta.receiptPrinted': true } },
+    {
+      arrayFilters: [
+        {
+          'order.orderId': { $in: orderIds },
+          'order.orderStatus': 'Unfulfilled',
+        },
+      ],
+      returnDocument: 'after',
+    }
+  );
 
-  if (store) {
-    const targetIds = new Set(orderIds);
-    const updatedOrders = store.orders.map(order => {
-      if (targetIds.has(order.orderId) && order.orderStatus === 'Unfulfilled') {
-        return {
-          ...order,
-          meta: {
-            ...order.meta,
-            receiptPrinted: true,
+  return result.value ?? undefined;
+}
+
+// Items that are, or are about to be, shipped by the update below.
+const SHIPPING = { $in: ['Shipped', 'Fulfilled'] };
+
+// Marks every Fulfilled item in the store Shipped and brings each order's
+// status in line, in one update with no read before it. The filters below are
+// matched against the items as they stand when the write runs, before it
+// changes them, and say what handleUpdateOrderStatus says of the result. So
+// an item someone cancels or fulfills a moment earlier is counted as it now
+// is, not as a page or an earlier read had it. If a rule changes there,
+// change it here: yarn check:order-writes compares the two.
+export async function shipAllFulfilledOrderItems(
+  db: Db,
+  storeId: string,
+  userId: string
+) {
+  const result = await db.collection<StoreWithId>('stores').findOneAndUpdate(
+    { _id: new ObjectId(storeId) },
+    {
+      $set: {
+        updatedAt: formatISO(new Date()),
+        'orders.$[order].items.$[item].status.current': 'Shipped',
+        'orders.$[order].items.$[item].status.meta.Shipped': {
+          user: userId,
+          updatedAt: new Date().toISOString(),
+        },
+        'orders.$[shipped].orderStatus': 'Shipped',
+        'orders.$[partly].orderStatus': 'PartiallyShipped',
+        'orders.$[canceled].orderStatus': 'Canceled',
+        'orders.$[waiting].orderStatus': 'Unfulfilled',
+      },
+    },
+    {
+      arrayFilters: [
+        { 'order.items.status.current': 'Fulfilled' },
+        { 'item.status.current': 'Fulfilled' },
+        // Something ships and nothing is left to make.
+        {
+          'shipped.items': {
+            $elemMatch: { 'status.current': SHIPPING },
+            $not: {
+              $elemMatch: {
+                'status.current': {
+                  $nin: ['Shipped', 'Fulfilled', 'Canceled'],
+                },
+              },
+            },
           },
-        };
-      }
-      return order;
-    });
+        },
+        // Something ships and something is left to make.
+        {
+          $and: [
+            { 'partly.items': { $elemMatch: { 'status.current': SHIPPING } } },
+            {
+              'partly.items': {
+                $elemMatch: {
+                  'status.current': {
+                    $nin: ['Shipped', 'Fulfilled', 'Canceled'],
+                  },
+                },
+              },
+            },
+          ],
+        },
+        // Every item is canceled.
+        {
+          'canceled.items': {
+            $type: 'array',
+            $not: { $elemMatch: { 'status.current': { $ne: 'Canceled' } } },
+          },
+        },
+        // Nothing ships and something is left to make.
+        {
+          'waiting.items': {
+            $elemMatch: {
+              'status.current': { $in: ['Unfulfilled', 'Backordered'] },
+            },
+            $not: { $elemMatch: { 'status.current': SHIPPING } },
+          },
+        },
+      ],
+      returnDocument: 'after',
+    }
+  );
 
-    const result = await db
-      .collection<StoreWithId>('stores')
-      .findOneAndUpdate(
-        { _id: new ObjectId(storeId) },
-        { $set: { orders: updatedOrders } },
-        { returnDocument: 'after' }
-      );
-
-    return result.value;
-  }
+  if (!result.value) throw new Error('Invalid store ID provided.');
+  return result.value;
 }

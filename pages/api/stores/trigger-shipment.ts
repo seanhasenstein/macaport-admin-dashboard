@@ -4,12 +4,11 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '../auth/[...nextauth]';
 
 import database from '../../../middleware/db';
-import { store } from '../../../db';
+import { shipAllFulfilledOrderItems } from '../../../db/order';
 
 import { withAuth } from '../../../utils/withAuth';
-import { handleUpdateOrderStatus } from '../../../utils/order';
 
-import { Order, Request, Store } from '../../../interfaces';
+import { Request } from '../../../interfaces';
 
 const handler = nc<Request, NextApiResponse>()
   .use(database)
@@ -19,36 +18,10 @@ const handler = nc<Request, NextApiResponse>()
     const session = await getServerSession(req, res, authOptions);
     const userId = session?.user.id || '';
 
-    const queriedStore: Store = await store.getStoreById(req.db, storeId);
-
-    const updatedOrders: Order[] = queriedStore.orders.map((order: Order) => {
-      const updatedOrderItems = order.items.map(item => {
-        if (item.status.current === 'Fulfilled') {
-          return {
-            ...item,
-            status: {
-              current: 'Shipped' as const,
-              meta: {
-                ...item.status.meta,
-                Shipped: { user: userId, updatedAt: new Date().toISOString() },
-              },
-            },
-          };
-        } else {
-          return item;
-        }
-      });
-
-      const updatedOrder = handleUpdateOrderStatus(order, updatedOrderItems);
-      return updatedOrder;
-    });
-
-    const updatedStore: Store = { ...queriedStore, orders: updatedOrders };
-
-    const updatedStoreResult = await store.updateStore(
+    const updatedStoreResult = await shipAllFulfilledOrderItems(
       req.db,
-      queriedStore._id,
-      updatedStore
+      storeId,
+      userId
     );
 
     res.json({ store: updatedStoreResult });
