@@ -21,6 +21,7 @@ import Layout from '../../../components/Layout';
 import TopPageNav from '../../../components/TopPageNav';
 import StoreMenu from '../../../components/store/StoreMenu';
 import StoreDetails from '../../../components/store/StoreDetails';
+import StoreStats from '../../../components/store/StoreStats';
 import BenefitPanel from '../../../components/store/benefit/BenefitPanel';
 import StoreProducts from '../../../components/store/StoreProducts';
 import StoreOrders from '../../../components/store/StoreOrders';
@@ -135,6 +136,20 @@ export default function Store() {
     if (firstYear) setSelectedView(firstYear.view);
   }, [selectedView, viewOptions]);
 
+  // From the stats at the top of the page: show the given orders in the
+  // table and go to it. A store with orders in one year only has no "all"
+  // view, so everything is that year's view.
+  const showOrders = (view: OrderView) => {
+    const target = viewOptions.some(o => o.view === view)
+      ? view
+      : viewOptions.find(o => o.view !== 'outstanding' && o.view !== 'all')
+          ?.view;
+    if (target !== undefined) setSelectedView(target);
+    document
+      .getElementById('orders')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const { markReceiptsPrinted } = useOrderMutation({
     store: storeQuery.data,
   });
@@ -243,6 +258,10 @@ export default function Store() {
                       setShowDeleteModal={setShowDeleteStoreModal}
                     />
                   </div>
+                  <StoreStats
+                    store={storeQuery.data}
+                    onShowOrders={showOrders}
+                  />
                   <StoreDetails store={storeQuery.data} />
                 </div>
                 <BenefitPanel store={storeQuery.data} />

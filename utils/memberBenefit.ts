@@ -120,7 +120,7 @@ export function cardRefunded(order: Order) {
 // one record of it. A card is never refunded more than it paid, so the
 // larger of the two is the charge.
 export function cardCharged(order: Order) {
-  return Math.max(order.summary.total, cardRefunded(order));
+  return Math.max(order.summary.total ?? 0, cardRefunded(order));
 }
 
 // Cents recorded as owed back to the card that nobody has yet confirmed
